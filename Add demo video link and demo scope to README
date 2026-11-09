@@ -1,6 +1,6 @@
 # EchoAI: Emerging Artist Discovery (USC MSBA DSO 576)
 
-**Live demo: https://echo-ai-deploy.vercel.app/**
+**Live app: https://echo-ai-deploy.vercel.app/ · Demo video: https://youtu.be/svBcPBvwmKQ**
 
 EchoAI helps an editorial playlist curator (at a streaming service or an independent playlist) find small artists whose audience is growing fast, before they reach the mainstream. It is built on MusicBrainz artist metadata and ListenBrainz listening data from March to August 2026.
 
@@ -74,6 +74,7 @@ An artist is emerging when all four gates pass. All four thresholds are sliders 
 | Bots | Users with more than 500 listens on any UTC day are excluded (1,692 of 58,378 users, 39.2% of listens). A 1,000-listens threshold is reported as a sensitivity check (28.4%) |
 | Excluded | Listens with no artist ID (37.3M, 15%), and special-purpose artists such as Various Artists and [unknown] |
 | Not imputed | Genre, country and release date are left missing when missing |
+| Demo scope | The live app and the demo video both run on the 58-artist test fixture, not the full 610,423-artist data |
 
 Every cleaning and metric decision is recorded in [DATA_DECISIONS.md](DATA_DECISIONS.md) (D1 to D10), with the glossary in [GLOSSARY.md](GLOSSARY.md) and the scoring rationale in [docs/adr](docs/adr).
 
@@ -89,6 +90,7 @@ The tables in `data/clean/` are the 58-artist fixture (a few KB each), so the re
 - **Percentage growth from tiny numbers is unstable.** The 5-listener floor reduces this but does not remove it.
 - **Rule-based bot filter.** The 500-listens-per-day cutoff is a judgement call; a different cutoff changes the shortlist (see the sensitivity check above).
 - **Tracks.** Lead tracks come from a table that removes bots but not exact duplicates (about 2% of listens), and credits only the first listed artist on each recording.
+- **Fixture overlap percentages are illustrative.** In the 58-artist fixture many artists show 100% listener overlap with others. Do not read these as real taste-community strength.
 - **Six-month window.** March to August 2026 is enough for a trend, not for seasonality.
 
 ## Run it locally
