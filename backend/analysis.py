@@ -640,7 +640,8 @@ def _more_views(cur):
         b.append({"month": m, "n": int((ok & (best == i)).sum()), "top": [{"artist_id": int(x.artist_id), "name": x.name} for x in sel.itertuples()]})
     r["breakouts"] = b
     # 4. debut-year cohorts
-    y = cur.assign(_y=cur.first_release_date.astype(str).str[:4]).query("_y != 'NaT' and _y != 'None' and _y != 'nan'")
-    c = y.groupby("_y").agg(n=("artist_id", "count"), med=("growth", "median"), rec=("recent", "median")).reset_index().sort_values("_y")
-    r["cohorts"] = [{"year": x._1, "n": int(x.n), "growth": float(x.med), "recent": float(x.rec)} for x in c.itertuples()]
+    y = cur.assign(_y=cur.first_release_date.astype(str).str[:4], _g=cur.recent - cur.baseline).query("_y != 'NaT' and _y != 'None' and _y != 'nan'")
+    c = y.groupby("_y").agg(n=("artist_id", "count"), med=("growth", "median"), rec=("recent", "median"), gain=("_g", "median")).reset_index().sort_values("_y")
+    r["cohorts"] = [{"year": x._1, "n": int(x.n), "growth": float(x.med), "recent": float(x.rec), "gain": float(x.gain),
+                   "top": [{"artist_id": int(t.artist_id), "name": t.name} for t in y[y._y == x._1].nlargest(3, "growth").itertuples()]} for x in c.itertuples()]
     return r

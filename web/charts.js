@@ -83,27 +83,3 @@ export function heat(values) {
     `<span style="--a:${Math.round((v / max) * 60) + 6}%"><b>${n0(v)}</b><i>${MONTHS[i]}</i></span>`).join("")}</div>`;
 }
 
-// "Who is rising near whom": one cluster per established artist their listeners also play. Dot size = audience, colour = our read.
-export function soundMap(rows) {
-  const groups = new Map();
-  rows.forEach((r) => { const k = r.soundalike_name || "No close match"; (groups.get(k) || groups.set(k, []).get(k)).push(r); });
-  const top = [...groups.entries()].sort((a, b) => b[1].length - a[1].length).slice(0, 8);
-  if (!top.length) return "";
-  const W = 1000, CW = 250, CH = 290, maxN = Math.min(40, Math.max(...top.map(([, g]) => g.length)));
-  const spread = Math.min(30, 105 / Math.sqrt(maxN)), grow = Math.min(1.7, spread / 13); // few dots: spread them out and draw them larger
-  const cells = top.map(([name, list], gi) => {
-    const cx = (gi % 4) * CW + CW / 2, cy = Math.floor(gi / 4) * CH + CH / 2 + 18;
-    const dots = [...list].sort((a, b) => b.growth - a.growth).slice(0, 40).map((r, i) => {
-      const a = i * 2.39996, d = spread * Math.sqrt(i + 0.6), x = cx + d * Math.cos(a), y = cy + d * Math.sin(a);
-      const rad = Math.min(14, (3.5 + Math.log2(Math.max(r.recent, 2)) * 0.9) * grow), cls = r.confidence || "early";
-      return `<g class="sm ${cls}" data-id="${r.artist_id}" tabindex="0" role="button" aria-label="${esc(r.name)}, ${n0(r.recent)} listeners a month, growth ${n0(r.growth * 100)} percent, ${cls} signal">
-        <title>${esc(r.name)}: ${n0(r.baseline)} to ${n0(r.recent)} listeners a month, +${n0(r.growth * 100)}%</title><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${rad.toFixed(1)}"/></g>`;
-    }).join("");
-    
-    return `<g class="smh" data-cluster="${esc(name)}" tabindex="0" role="button" aria-label="Open the ${esc(name)} group in detail, ${list.length} emerging artists"><rect x="${cx - CW / 2 + 8}" y="${cy - CH / 2 - 14}" width="${CW - 16}" height="44" rx="10" class="smh-bg"/>
-      <text x="${cx}" y="${cy - CH / 2 + 4}" text-anchor="middle" class="sm-title">${esc(name.length > 26 ? name.slice(0, 25) + "…" : name)}</text>
-      <text x="${cx}" y="${cy - CH / 2 + 22}" text-anchor="middle" class="sm-sub">${list.length} emerging · open group ›</text></g>${dots}`;
-  }).join("");
-  const H = top.length > 4 ? 2 * CH : CH;
-  return `<svg viewBox="0 0 ${W} ${H}" class="smsvg" preserveAspectRatio="xMidYMid meet">${cells}</svg>`;
-}
