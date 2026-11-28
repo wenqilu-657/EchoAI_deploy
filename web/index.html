@@ -48,7 +48,7 @@
     </nav>
 
     <div class="tabpanel" id="panel-find" role="tabpanel" aria-labelledby="view-find">
-    <p class="panel-desc"><b>How this tab works.</b> Choose any filters below (all optional), then scroll to the artist cards. Open a card to see the evidence, press <i>Add to shortlist</i> on the ones you like, and compare 2–3 side by side. Switch to <i>Sounds-like map</i> to see artists grouped by who their fans also play, and click a group name to open it.</p>
+    <p class="panel-desc"><b>How this tab works.</b> Choose any filters below (all optional), then scroll to the artist cards. Open a card to see the evidence, press <i>Add to shortlist</i> on the ones you like, and compare 2–3 side by side. Switch to <i>By sound-alike</i> to see artists in rows, grouped by the well-known artist their fans also play.</p>
 
     <section class="finder" aria-label="Narrow the list">
       <div class="field field-seed">
@@ -95,15 +95,22 @@
       <button type="button" class="btn btn-ghost" id="open-pl">Build a 10-artist mix</button>
       <div class="view-toggle" role="group" aria-label="How to show the artists">
         <button type="button" class="vt" data-view="list" aria-pressed="true">List</button>
-        <button type="button" class="vt" data-view="map" aria-pressed="false">Sounds-like map</button>
+        <button type="button" class="vt" data-view="map" aria-pressed="false">By sound-alike</button>
+        <button type="button" class="vt" data-view="orbit" aria-pressed="false">Orbit map</button>
       </div>
     </div>
 
     <section id="results" aria-label="Results">
       <div id="map-view" hidden>
         <p class="sub" id="map2-cap"></p>
-        <div class="legend" aria-hidden="true"><span class="lg strong"></span>Strong signal <span class="lg promising"></span>Promising <span class="lg early"></span>Early signal <span class="lg-note">Bigger dot = bigger audience</span></div>
+        <div class="legend" aria-hidden="true"><span class="lg strong"></span>Strong signal <span class="lg promising"></span>Promising <span class="lg early"></span>Early signal <span class="lg-note">The coloured edge on each tile shows the signal</span></div>
         <div id="sound-map" class="soundmap"></div>
+      </div>
+      <div id="orbit-view" hidden>
+        <label class="orbit-sel">Centre of the map <select id="orbit-pick"></select></label>
+        <p class="sub" id="orbit-cap"></p>
+        <div class="legend" aria-hidden="true"><span class="lg strong"></span>Strong signal <span class="lg promising"></span>Promising <span class="lg early"></span>Early signal</div>
+        <div id="orbit" class="orbit"></div>
       </div>
       <div id="cards" class="grid"></div>
       <div id="empty" class="empty" hidden></div>

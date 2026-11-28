@@ -235,14 +235,59 @@ function renderBars() {
   $("country-note").textContent = "“Not listed” means MusicBrainz has no country for the artist.";
 }
 function renderView() {
-  const map = state.view === "map" && state.rows.length > 0;
-  $("map-view").hidden = !map; $("cards").hidden = map; $("more").hidden = map || state.shown >= state.rows.length;
+  const has = state.rows.length > 0, map = state.view === "map" && has, orb = state.view === "orbit" && has;
+  $("map-view").hidden = !map; $("orbit-view").hidden = !orb; $("cards").hidden = map || orb; $("more").hidden = map || orb || state.shown >= state.rows.length;
   document.querySelectorAll(".vt").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.view === state.view)));
+  if (orb) return renderOrbit();
   if (!map) return;
-  $("sound-map").innerHTML = soundMap(state.rows) || "";
-  $("map2-cap").textContent = `Each cluster is an established artist; each dot is an emerging artist whose listeners also play them. Click a dot to see the evidence. Showing the top 8 clusters of the ${n0(state.rows.length)} artists loaded.`;
+  $("sound-map").innerHTML = shelves(state.rows);
+  hydrateArt($("sound-map"));
+  $("map2-cap").textContent = `Each row is a well-known artist. The artists in it are emerging acts whose listeners also play that artist, fastest growth first. Scroll a row sideways, click an artist for the evidence, or click a row title to open the whole group.`;
+}
+
+// hub-and-spoke: one well-known artist in the middle, emerging artists orbit it.
+// Distance from the centre = share of their listeners who also play the hub artist (closer = more overlap).
+function renderOrbit() {
+  const groups = new Map();
+  state.rows.forEach((r) => { if (r.soundalike_name) (groups.get(r.soundalike_name) || groups.set(r.soundalike_name, []).get(r.soundalike_name)).push(r); });
+  const names = [...groups.keys()].sort((x, y) => groups.get(y).length - groups.get(x).length);
+  if (!names.length) { $("orbit").innerHTML = '<p class="sub">None of the loaded artists has a close match to a well-known act.</p>'; return; }
+  if (!groups.has(state.hub)) state.hub = names[0];
+  $("orbit-pick").innerHTML = names.map((n) => `<option value="${esc(n)}" ${n === state.hub ? "selected" : ""}>${esc(n)} (${groups.get(n).length})</option>`).join("");
+  const g = [...groups.get(state.hub)].sort((x, y) => y.growth - x.growth).slice(0, 40);
+  const sh = g.map((r) => r.soundalike_share || 0), lo = Math.min(...sh), hi = Math.max(...sh);
+  const dist = (r) => 24 + (hi > lo ? 1 - ((r.soundalike_share || 0) - lo) / (hi - lo) : 0.5) * 20; // % of box: 24 (most overlap) .. 44
+  const pos = (rad, ang) => `left:${50 + rad * Math.cos(ang)}%;top:${50 + rad * Math.sin(ang)}%`;
+  const big = g.slice(0, 6), dots = g.slice(6);
+  $("orbit").innerHTML = `<svg class="orbit-rings" viewBox="0 0 100 100" aria-hidden="true">${[24, 34, 44].map((r) => `<circle cx="50" cy="50" r="${r}"/>`).join("")}</svg>
+    <button type="button" class="hub smh" data-cluster="${esc(state.hub)}" aria-label="Open the whole ${esc(state.hub)} group"><span>${esc(state.hub)}</span></button>
+    ${dots.map((r, i) => `<button type="button" class="od sm" data-id="${r.artist_id}" data-conf="${esc(r.confidence || "early")}" style="${pos(dist(r), i * 2.39996)}" aria-label="${esc(r.name)}, ${pct(r.growth)}" title="${esc(r.name)} · ${pct(r.growth)}"><span class="od-name ${Math.cos(i * 2.39996) < 0 ? "l" : ""}">${esc(r.name)}</span></button>`).join("")}
+    ${big.map((r, i) => `<button type="button" class="op sm" data-id="${r.artist_id}" data-conf="${esc(r.confidence || "early")}" style="${pos(dist(r), -Math.PI / 2 + i * Math.PI / 3)}" aria-label="${esc(r.name)}, ${pct(r.growth)}">${art(r, "op-art")}<span class="op-name">${esc(r.name)}</span><span class="op-gain">${pct(r.growth)}</span></button>`).join("")}`;
+  hydrateArt($("orbit"));
+  $("orbit-cap").textContent = `${n0(g.length)} emerging artists whose listeners also play ${state.hub}. The closer to the middle, the bigger the share of their listeners who also play ${state.hub}. The six fastest growers have pictures; the small dots are the rest. Click any one for the evidence.`;
+}
+
+// one shelf per sound-alike group, like a streaming home page
+function shelves(rows) {
+  const groups = new Map();
+  rows.forEach((r) => { const k = r.soundalike_name || "No close match"; (groups.get(k) || groups.set(k, []).get(k)).push(r); });
+  const list = [...groups.entries()].sort((x, y) => (x[0] === "No close match") - (y[0] === "No close match") || y[1].length - x[1].length);
+  return list.map(([name, g]) => {
+    g = [...g].sort((x, y) => y.growth - x.growth);
+    const title = name === "No close match" ? "No close match to a well-known artist" : `Fans of ${esc(name)} also play…`;
+    return `<section class="shelf" aria-label="${esc(title.replace(/&[a-z#0-9]+;/g, ""))}">
+      <div class="shelf-head"><h3>${title}</h3><button type="button" class="link-btn smh" data-cluster="${esc(name)}">All ${n0(g.length)} ›</button></div>
+      <div class="shelf-row" tabindex="0">${g.map((a) => `<button type="button" class="tile sm" data-id="${a.artist_id}" data-conf="${esc(a.confidence || "early")}" aria-label="${esc(a.name)}, ${pct(a.growth)}, ${esc((CONF[a.confidence] || CONF.early)[1])}">
+        ${art(a, "tile-art")}<span class="tile-name">${esc(a.name)}</span><span class="tile-gain">${pct(a.growth)}</span><span class="tile-sub">${n0(a.baseline)} → ${n0(a.recent)} a month</span></button>`).join("")}</div>
+    </section>`;
+  }).join("");
 }
 document.querySelectorAll(".vt").forEach((b) => b.addEventListener("click", () => { state.view = b.dataset.view; renderView(); }));
+$("orbit-pick").addEventListener("change", (e) => { state.hub = e.target.value; renderOrbit(); });
+$("orbit").addEventListener("click", (e) => {
+  const h = e.target.closest(".smh"); if (h) return openCluster(h.dataset.cluster);
+  const g = e.target.closest(".sm"); if (g) openArtist(+g.dataset.id, g);
+});
 $("sound-map").addEventListener("click", (e) => {
   const h = e.target.closest(".smh"); if (h) return openCluster(h.dataset.cluster);
   const g = e.target.closest(".sm"); if (g) openArtist(+g.dataset.id, g);
