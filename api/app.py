@@ -3,6 +3,7 @@ Translates HTTP requests into backend/analysis.py calls.
 """
 import datetime
 import json
+import os
 import re
 import sys
 import threading
@@ -243,6 +244,9 @@ def _deezer_image(name: str) -> Optional[str]:
     return None
 
 
+_img_lock = threading.Lock()
+
+
 @app.get("/api/img/{mbid}")
 def artist_image(mbid: str, name: str = ""):
     """{"url": picture or null}. Remembered on disk, so each artist is looked up once.
@@ -264,11 +268,34 @@ def artist_image(mbid: str, name: str = ""):
             thumb = _deezer_image(name)
         _imgs[mbid] = thumb
         try:
-            IMG_FILE.parent.mkdir(parents=True, exist_ok=True)
-            IMG_FILE.write_text(json.dumps(_imgs))
+            with _img_lock:  # the background warm-up and page requests can save at the same time
+                IMG_FILE.parent.mkdir(parents=True, exist_ok=True)
+                IMG_FILE.write_text(json.dumps(_imgs))
         except OSError:
             pass
     return JSONResponse({"url": _imgs[mbid]}, headers={"Cache-Control": "public, max-age=86400"})
+
+
+def _warm_pictures() -> None:
+    """Look up every emerging artist's picture in the background, so the page shows photos straight away.
+    Artists already saved are skipped, so after the first full run this takes seconds."""
+    try:
+        df = an.shortlist(scope="emerging", limit=None)
+    except Exception:
+        return
+    for r in df.itertuples():
+        mbid = getattr(r, "artist_mbid", None)
+        if mbid and mbid not in _imgs:
+            try:
+                artist_image(str(mbid), str(r.name))
+            except Exception:
+                pass
+
+
+@app.on_event("startup")
+def _start_warmup() -> None:
+    if os.environ.get("DSO576_WARM_PICTURES") == "1":  # set by run.py; tests never start it
+        threading.Thread(target=_warm_pictures, daemon=True).start()
 
 
 if web_dir.exists():

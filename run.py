@@ -52,6 +52,7 @@ def main():
     import threading
     threading.Thread(target=open_browser, daemon=True).start()
 
+    os.environ["DSO576_WARM_PICTURES"] = "1"  # fetch all artist pictures in the background
     import uvicorn
     uvicorn.run("api.app:app", host="127.0.0.1", port=port, reload=False)
 

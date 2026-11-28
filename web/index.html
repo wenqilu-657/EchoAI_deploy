@@ -6,9 +6,6 @@
   <title>EchoAI · Find artists on the rise</title>
   <meta name="description" content="Find small, fast-growing artists for your playlists, with the evidence to back each pick.">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Ccircle cx=%2716%27 cy=%2716%27 r=%2712%27 fill=%27none%27 stroke=%27%233d3fbf%27 stroke-width=%274%27/%3E%3Ccircle cx=%2716%27 cy=%2716%27 r=%274%27 fill=%27%233d3fbf%27/%3E%3C/svg%3E">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..800&family=Instrument+Sans:wght@400..700&display=swap">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -44,15 +41,15 @@
     <nav class="views" id="views" role="tablist" aria-label="Sections of this page">
       <button type="button" role="tab" id="view-find" data-view-tab="find" aria-selected="true" aria-controls="panel-find"><b>1 · Find artists</b><span>Filter the list and open the evidence</span></button>
       <button type="button" role="tab" id="view-data" data-view-tab="data" aria-selected="false" tabindex="-1" aria-controls="panel-data"><b>2 · What the data says</b><span>Summary, countries and genres</span></button>
-      <button type="button" role="tab" id="view-patterns" data-view-tab="patterns" aria-selected="false" tabindex="-1" aria-controls="panel-patterns"><b>3 · Patterns</b><span>Four other ways to spot rising artists</span></button>
+      <button type="button" role="tab" id="view-patterns" data-view-tab="patterns" aria-selected="false" tabindex="-1" aria-controls="panel-patterns"><b>3 · Patterns</b><span>Three other ways to spot rising artists</span></button>
     </nav>
 
     <div class="tabpanel" id="panel-find" role="tabpanel" aria-labelledby="view-find">
-    <p class="panel-desc"><b>How this tab works.</b> Choose any filters below (all optional), then scroll to the artist cards. Open a card to see the evidence, press <i>Add to shortlist</i> on the ones you like, and compare 2–3 side by side. Switch to <i>By sound-alike</i> to see artists in rows, grouped by the well-known artist their fans also play.</p>
+    <p class="panel-desc"><b>How this tab works.</b> Choose any filters below (all optional), then scroll to the artist cards. Open a card to see the evidence, press <i>Add to shortlist</i> on the ones you like, and compare 2–3 side by side. Switch to <i>Fans also play</i> to see the artists grouped around the well-known artist their fans also play.</p>
 
     <section class="finder" aria-label="Narrow the list">
       <div class="field field-seed">
-        <label for="seed">Sounds like <span class="optional">optional</span></label>
+        <label for="seed">Fans also play <span class="optional">optional</span></label>
         <div class="combo">
           <input id="seed" type="text" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="seed-list" aria-autocomplete="list" placeholder="An artist your listeners already love">
           <button type="button" class="seed-clear" id="seed-clear" aria-label="Clear artist" hidden>×</button>
@@ -95,8 +92,7 @@
       <button type="button" class="btn btn-ghost" id="open-pl">Build a 10-artist mix</button>
       <div class="view-toggle" role="group" aria-label="How to show the artists">
         <button type="button" class="vt" data-view="list" aria-pressed="true">List</button>
-        <button type="button" class="vt" data-view="map" aria-pressed="false">By sound-alike</button>
-        <button type="button" class="vt" data-view="orbit" aria-pressed="false">Orbit map</button>
+        <button type="button" class="vt" data-view="orbit" aria-pressed="false">Fans also play</button>
       </div>
     </div>
 
@@ -144,12 +140,11 @@
     </div>
 
     <div class="tabpanel" id="panel-patterns" role="tabpanel" aria-labelledby="view-patterns" hidden>
-    <p class="panel-desc"><b>How this tab works.</b> Each sub-tab looks at all the data from a different angle. Click a name to open its evidence, or use the link on a row (for example <i>Show artists like this</i>) to jump to Find artists with that artist filled in.</p>
+    <p class="panel-desc"><b>How this tab works.</b> Each sub-tab looks at all the data from a different angle. Click an artist’s name to open the evidence behind it.</p>
     <section class="more" id="more-wrap" aria-labelledby="h-more" hidden>
       <h2 id="h-more">More ways to look</h2>
       <div class="tabs" role="tablist" aria-label="More ways to look">
-        <button type="button" role="tab" id="tab-gateways" aria-selected="true" aria-controls="more-pane" data-tab="gateways">Gateway artists</button>
-        <button type="button" role="tab" id="tab-superfans" aria-selected="false" aria-controls="more-pane" data-tab="superfans" tabindex="-1">Superfan artists</button>
+        <button type="button" role="tab" id="tab-superfans" aria-selected="true" aria-controls="more-pane" data-tab="superfans">Superfan artists</button>
         <button type="button" role="tab" id="tab-breakouts" aria-selected="false" aria-controls="more-pane" data-tab="breakouts" tabindex="-1">Breakout months</button>
         <button type="button" role="tab" id="tab-cohorts" aria-selected="false" aria-controls="more-pane" data-tab="cohorts" tabindex="-1">Debut years</button>
       </div>
@@ -216,7 +211,7 @@
   <dialog id="how" aria-labelledby="how-title">
     <div class="dialog-head"><h2 id="how-title">How this works</h2><button type="button" class="icon-btn" id="how-close" aria-label="Close">×</button></div>
     <ol class="steps">
-      <li><b>Find.</b> We rank artists whose audience is small but growing fast. Narrow by who they sound like, the kind of growth, the country or genre, or the evidence checks. Try the Sounds-like map, the extra views under “More ways to look”, or let us build a balanced 10-artist mix.</li>
+      <li><b>Find.</b> We rank artists whose audience is small but growing fast. Narrow by a well-known artist their fans also play, the kind of growth, the country or genre, or the evidence checks. Try the <i>Fans also play</i> view, the extra views under “More ways to look”, or let us build a balanced 10-artist mix.</li>
       <li><b>Verify.</b> Open any artist to see four checks on whether the growth looks real: is it sustained, spread across songs, a meaningful gain, and do fans keep returning.</li>
       <li><b>Shortlist.</b> Keep the ones you like, compare up to three side by side, then copy them as text or download a CSV.</li>
     </ol>
@@ -226,7 +221,7 @@
     <ul class="notes">
       <li>“Listeners” are people in the ListenBrainz sample, not all streams on any platform.</li>
       <li>Percent growth can mislead on tiny audiences, so every card shows the real numbers first.</li>
-      <li>Genre tags exist for only some artists. That is why “sounds like” uses overlapping listeners instead.</li>
+      <li>Genre tags exist for only some artists. That is why “fans also play” uses shared listeners instead.</li>
     </ul>
     <details class="how-clean">
       <summary>How the data was cleaned</summary>

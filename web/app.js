@@ -1,6 +1,6 @@
 // EchoAI: Find -> Verify -> Shortlist. State lives in one object; every render reads from it.
 import { getOptions, getShortlist, getArtist, getTrend, getFans, getTracks, getSummary, searchSeeds, getInsights } from "./api.js";
-import { sparkline, trendChart, heat, soundMap } from "./charts.js";
+import { sparkline, trendChart, heat } from "./charts.js";
 
 const SEED_HINT = "We match on who listens to both, since genre tags are missing for many artists.";
 const DEFAULTS = { size: 90, growth: 90, year: 2023, base: 5 };
@@ -27,8 +27,10 @@ const enc = encodeURIComponent;
 const spotify = (a) => `/api/go/spotify/${a.artist_id}`; // server sends you to their profile when known, else a search
 const youtube = (a) => `/api/go/youtube/${a.artist_id}`;
 const CONF = {
-  strong: ["✓", "Strong signal"], promising: ["◐", "Promising"], early: ["!", "Early signal"],
+  strong: ["✓", "Strong signal"], promising: ["◆", "Promising"], early: ["!", "Early signal"],
 };
+const sig = (a) => (CONF[a.confidence] || CONF.early)[1];
+const sigTxt = (a) => `${(CONF[a.confidence] || CONF.early)[0]} ${sig(a)}`; // symbol + words, so the signal never relies on colour alone
 const confPill = (c) => `<span class="pill ${c || "early"}"><span aria-hidden="true">${(CONF[c] || CONF.early)[0]}</span>${(CONF[c] || CONF.early)[1]}</span>`;
 
 // ---------- storage ----------
@@ -79,7 +81,7 @@ async function load() {
 // ---------- render: find ----------
 function why(a) {
   if (state.seed && a.seed_share != null) return `${n0(a.seed_share * 100)}% of their listeners also play ${esc(state.seed.name)}.`;
-  return a.soundalike_name ? `Their listeners overlap with ${esc(a.soundalike_name)}’s.` : "No close sound-alike among established acts yet.";
+  return a.soundalike_name ? `Their fans also play ${esc(a.soundalike_name)}.` : "Their fans don’t cluster around one well-known artist yet.";
 }
 function nearReason(a) {
   const gap = state.th.growth_cutoff - a.growth;
@@ -171,7 +173,7 @@ function renderCountries() {
 
 function renderEmpty() {
   const btns = [];
-  if (state.seed) btns.push(`<button class="btn btn-ghost" data-fix="seed">Remove “sounds like ${esc(state.seed.name)}”</button>`);
+  if (state.seed) btns.push(`<button class="btn btn-ghost" data-fix="seed">Remove “fans also play ${esc(state.seed.name)}”</button>`);
   if (state.country) btns.push(`<button class="btn btn-ghost" data-fix="country">Show every country</button>`);
   if (state.genre) btns.push(`<button class="btn btn-ghost" data-fix="genre">Show every genre</button>`);
   if (state.checks.size) btns.push(`<button class="btn btn-ghost" data-fix="checks">Drop the evidence checks</button>`);
@@ -185,7 +187,7 @@ function renderEmpty() {
 
 function renderChips() {
   const chips = [];
-  if (state.seed) chips.push(["seed", `Sounds like ${state.seed.name}`]);
+  if (state.seed) chips.push(["seed", `Fans also play ${state.seed.name}`]);
   if (state.country) chips.push(["country", `From ${country(state.country)}`]);
   if (state.genre) chips.push(["genre", `Plays ${state.genre}`]);
   if (state.checks.size) chips.push(["checks", `Passes ${state.checks.size} evidence ${state.checks.size === 1 ? "check" : "checks"}`]);
@@ -234,15 +236,18 @@ function renderBars() {
   $("genre-note").textContent = n ? `${n0(t)} of ${n0(n)} artists (${Math.round((t / n) * 100)}%) have no genre tag, so these bars undercount.` : "";
   $("country-note").textContent = "“Not listed” means MusicBrainz has no country for the artist.";
 }
+const phone = matchMedia("(max-width: 640px)");
+phone.addEventListener("change", () => renderView());
 function renderView() {
-  const has = state.rows.length > 0, map = state.view === "map" && has, orb = state.view === "orbit" && has;
+  // "Fans also play" is the orbit map on wide screens and rows of tiles on phones, where the map gets too small
+  const fans = state.view === "orbit" && state.rows.length > 0, narrow = phone.matches, map = fans && narrow, orb = fans && !narrow;
   $("map-view").hidden = !map; $("orbit-view").hidden = !orb; $("cards").hidden = map || orb; $("more").hidden = map || orb || state.shown >= state.rows.length;
   document.querySelectorAll(".vt").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.view === state.view)));
   if (orb) return renderOrbit();
   if (!map) return;
   $("sound-map").innerHTML = shelves(state.rows);
   hydrateArt($("sound-map"));
-  $("map2-cap").textContent = `Each row is a well-known artist. The artists in it are emerging acts whose listeners also play that artist, fastest growth first. Scroll a row sideways, click an artist for the evidence, or click a row title to open the whole group.`;
+  $("map2-cap").textContent = `Each row is a well-known artist. The artists in it are emerging acts whose fans also play that artist, fastest growth first. Swipe a row sideways, tap an artist for the evidence, or tap “All” to open the whole group.`;
 }
 
 // hub-and-spoke: one well-known artist in the middle, emerging artists orbit it.
@@ -261,10 +266,10 @@ function renderOrbit() {
   const big = g.slice(0, 6), dots = g.slice(6);
   $("orbit").innerHTML = `<svg class="orbit-rings" viewBox="0 0 100 100" aria-hidden="true">${[24, 34, 44].map((r) => `<circle cx="50" cy="50" r="${r}"/>`).join("")}</svg>
     <button type="button" class="hub smh" data-cluster="${esc(state.hub)}" aria-label="Open the whole ${esc(state.hub)} group"><span>${esc(state.hub)}</span></button>
-    ${dots.map((r, i) => `<button type="button" class="od sm" data-id="${r.artist_id}" data-conf="${esc(r.confidence || "early")}" style="${pos(dist(r), i * 2.39996)}" aria-label="${esc(r.name)}, ${pct(r.growth)}" title="${esc(r.name)} · ${pct(r.growth)}"><span class="od-name ${Math.cos(i * 2.39996) < 0 ? "l" : ""}">${esc(r.name)}</span></button>`).join("")}
-    ${big.map((r, i) => `<button type="button" class="op sm" data-id="${r.artist_id}" data-conf="${esc(r.confidence || "early")}" style="${pos(dist(r), -Math.PI / 2 + i * Math.PI / 3)}" aria-label="${esc(r.name)}, ${pct(r.growth)}">${art(r, "op-art")}<span class="op-name">${esc(r.name)}</span><span class="op-gain">${pct(r.growth)}</span></button>`).join("")}`;
+    ${dots.map((r, i) => `<button type="button" class="od sm" data-id="${r.artist_id}" data-conf="${esc(r.confidence || "early")}" style="${pos(dist(r), i * 2.39996)}" aria-label="${esc(r.name)}, ${pct(r.growth)}, ${sig(r)}" title="${esc(r.name)} · ${pct(r.growth)} · ${sig(r)}"><span class="od-name ${Math.cos(i * 2.39996) < 0 ? "l" : ""}">${esc(r.name)}</span></button>`).join("")}
+    ${big.map((r, i) => `<button type="button" class="op sm" data-id="${r.artist_id}" data-conf="${esc(r.confidence || "early")}" style="${pos(dist(r), -Math.PI / 2 + i * Math.PI / 3)}" aria-label="${esc(r.name)}, ${pct(r.growth)}, ${sig(r)}">${art(r, "op-art")}<span class="op-name">${esc(r.name)}</span><span class="op-gain">${pct(r.growth)}</span><span class="op-badge" aria-hidden="true">${(CONF[r.confidence] || CONF.early)[0]}</span></button>`).join("")}`;
   hydrateArt($("orbit"));
-  $("orbit-cap").textContent = `${n0(g.length)} emerging artists whose listeners also play ${state.hub}. The closer to the middle, the bigger the share of their listeners who also play ${state.hub}. The six fastest growers have pictures; the small dots are the rest. Click any one for the evidence.`;
+  $("orbit-cap").textContent = `${n0(g.length)} emerging artists whose fans also play ${state.hub}. The closer to the middle, the bigger the share of their fans who also play ${state.hub}. The six fastest growers have pictures (the badge shows the signal: ✓ strong, ◆ promising, ! early); the small dots are the rest. Click any one for the evidence.`;
 }
 
 // one shelf per sound-alike group, like a streaming home page
@@ -274,11 +279,11 @@ function shelves(rows) {
   const list = [...groups.entries()].sort((x, y) => (x[0] === "No close match") - (y[0] === "No close match") || y[1].length - x[1].length);
   return list.map(([name, g]) => {
     g = [...g].sort((x, y) => y.growth - x.growth);
-    const title = name === "No close match" ? "No close match to a well-known artist" : `Fans of ${esc(name)} also play…`;
+    const title = name === "No close match" ? "Fans don’t cluster around one well-known artist" : `Their fans also play ${esc(name)}`;
     return `<section class="shelf" aria-label="${esc(title.replace(/&[a-z#0-9]+;/g, ""))}">
       <div class="shelf-head"><h3>${title}</h3><button type="button" class="link-btn smh" data-cluster="${esc(name)}">All ${n0(g.length)} ›</button></div>
       <div class="shelf-row" tabindex="0">${g.map((a) => `<button type="button" class="tile sm" data-id="${a.artist_id}" data-conf="${esc(a.confidence || "early")}" aria-label="${esc(a.name)}, ${pct(a.growth)}, ${esc((CONF[a.confidence] || CONF.early)[1])}">
-        ${art(a, "tile-art")}<span class="tile-name">${esc(a.name)}</span><span class="tile-gain">${pct(a.growth)}</span><span class="tile-sub">${n0(a.baseline)} → ${n0(a.recent)} a month</span></button>`).join("")}</div>
+        ${art(a, "tile-art")}<span class="tile-name">${esc(a.name)}</span><span class="tile-gain">${pct(a.growth)}</span><span class="tile-sub">${n0(a.baseline)} → ${n0(a.recent)} a month</span><span class="tile-sig">${sigTxt(a)}</span></button>`).join("")}</div>
     </section>`;
   }).join("");
 }
@@ -335,19 +340,16 @@ $("ins-cards").addEventListener("click", (e) => {
   load(); showView("find"); toast("Filter applied. Showing the matching artists.");
 });
 
-// ---------- more ways to look (gateways, superfans, breakouts, debut years) ----------
-let moreTab = "gateways";
+// ---------- more ways to look (superfans, breakouts, debut years) ----------
+let moreTab = "superfans";
 function renderMore() {
   const ins = state.ins, box = $("more-wrap");
-  box.hidden = !ins || !ins.gateways;
+  box.hidden = !ins || !ins.superfans;
   if (box.hidden) return;
   document.querySelectorAll(".tabs button").forEach((b) => { const on = b.dataset.tab === moreTab; b.setAttribute("aria-selected", String(on)); b.tabIndex = on ? 0 : -1; });
   const pane = $("more-pane");
   pane.setAttribute("aria-labelledby", `tab-${moreTab}`);
-  if (moreTab === "gateways") {
-    pane.innerHTML = `<p class="sub">These are well-known artists. Each one is a good place to look, because many fans of emerging artists also listen to them. Press <i>Show artists like this</i> to jump to Find artists with that name filled into “Sounds like”.</p><div class="rowlist">${ins.gateways.map((g) =>
-      `<div class="rowitem"><span><b>${esc(g.name)}</b><br><small>${n0(g.share * 100)}% of the listeners of these emerging artists also play ${esc(g.name)} · median growth ${pct(g.growth)}</small></span><b>${n0(g.n)} emerging artists</b><button type="button" class="link-btn" data-gw="${g.artist_id}" data-name="${esc(g.name)}">Show artists like this</button></div>`).join("")}</div>`;
-  } else if (moreTab === "superfans") {
+  if (moreTab === "superfans") {
     pane.innerHTML = `<p class="sub">Small audiences that replay an artist far more than average. A devoted core is how cult followings start.</p><div class="rowlist">${ins.superfans.map((a) =>
       `<div class="rowitem"><span><b>${esc(a.name)}</b><br><small>${n0(a.recent)} listeners a month</small></span><b>${a.plays.toFixed(1)} plays each</b><button type="button" class="link-btn" data-open="${a.artist_id}">See the evidence</button></div>`).join("")}</div>`;
   } else if (moreTab === "breakouts") {
@@ -355,9 +357,10 @@ function renderMore() {
     pane.innerHTML = `<p class="sub">The month each artist had its biggest one-month jump. A tall bar means many artists took off then.</p><div class="cols">${ins.breakouts.map((b) =>
       `<div class="col"><b>${n0(b.n)}</b><div class="colbar" style="--h:${(b.n / max) * 100}"></div><span class="m">${b.month}</span><span class="nm">${b.top.map((a) => `<button type="button" data-open="${a.artist_id}">${esc(a.name)}</button>`).join("")}</span></div>`).join("")}</div>`;
   } else {
-    const max = Math.max(...ins.cohorts.map((c) => c.growth), 0.01);
-    pane.innerHTML = `<p class="sub">Median growth by the year an artist debuted. Newer artists start from nothing, so their percentages run higher. Compare that with how many listeners they actually add.</p><div class="cols">${ins.cohorts.map((c) =>
-      `<div class="col"><b>${pct(c.growth)}</b><div class="colbar t" style="--h:${(c.growth / max) * 100}"></div><span class="m">Debuted ${c.year}</span><small class="meta">${n0(c.n)} artists · median ${n0(c.recent)} listeners</small></div>`).join("")}</div>`;
+    // bar height = listeners a typical artist adds (growth % runs high for new artists, so it is only a small label)
+    const val = (c) => (c.gain == null ? c.growth : c.gain), max = Math.max(...ins.cohorts.map(val), 0.01);
+    pane.innerHTML = `<p class="sub">How many listeners a month a typical artist adds, by the year they debuted. Growth percentages run higher for newer artists because they start from almost nothing, so the bars use listeners added instead. Click a name to see one of that year's fastest growers.</p><div class="cols">${ins.cohorts.map((c) =>
+      `<div class="col">${c.gain == null ? `<b>${pct(c.growth)}</b>` : `<b>+${n0(c.gain)}</b><small class="meta">listeners a month</small>`}<div class="colbar t" style="--h:${(val(c) / max) * 100}"></div><span class="m">Debuted ${c.year}</span><small class="meta">${n0(c.n)} artists${c.gain == null ? "" : ` · growth ${pct(c.growth)}`}</small>${(c.top || []).length ? `<span class="nm">${c.top.map((a) => `<button type="button" data-open="${a.artist_id}">${esc(a.name)}</button>`).join("")}</span>` : ""}</div>`).join("")}</div>`;
   }
 }
 document.querySelector(".tabs").addEventListener("click", (e) => { const t = e.target.closest("[data-tab]"); if (t) { moreTab = t.dataset.tab; renderMore(); } });
@@ -400,7 +403,7 @@ $("open-pl").addEventListener("click", () => {
   mix = buildMix(state.rows);
   if (!mix.length) { toast("No artists to build a mix from. Loosen a filter first."); return; }
   const anchors = new Set(mix.map((a) => a.soundalike_name).filter(Boolean)).size, countries = new Set(mix.map((a) => a.country).filter(Boolean)).size;
-  $("pl-body").innerHTML = `<p class="pl-sum">Picks the strongest evidence first, then spreads the list across sound-alike groups, countries and genres where it can. This mix covers ${anchors} sound-alike ${anchors === 1 ? "group" : "groups"} and ${countries} ${countries === 1 ? "country" : "countries"}, from your current filters.</p>` +
+  $("pl-body").innerHTML = `<p class="pl-sum">Picks the strongest evidence first, then spreads the list across different well-known artists their fans play, countries and genres where it can. This mix covers ${anchors} of those well-known ${anchors === 1 ? "artist" : "artists"} and ${countries} ${countries === 1 ? "country" : "countries"}, from your current filters.</p>` +
     mix.map((a, i) => `<div class="pl-row"><span class="n">${i + 1}</span><div><p><b>${esc(a.name)}</b> ${confPill(a.confidence)}</p><p class="meta">${esc(meta(a))} · ${n0(a.baseline)} → ${n0(a.recent)} listeners a month${a.soundalike_name ? ` · like ${esc(a.soundalike_name)}` : ""}</p></div><a class="btn btn-ghost" href="${spotify(a)}" target="_blank" rel="noopener noreferrer" aria-label="Listen to ${esc(a.name)} on Spotify (opens a new tab)">▶ Listen</a></div>`).join("");
   $("pl").showModal();
 });
@@ -667,7 +670,7 @@ $("t-copy").addEventListener("click", async () => {
 });
 const cell = (v) => { let s = String(v ?? ""); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return `"${s.replace(/"/g, '""')}"`; }; // blocks spreadsheet formula injection
 $("t-csv").addEventListener("click", () => {
-  const head = ["Artist", "Country", "Genres", "Listeners/month before", "Listeners/month now", "Growth (%)", "Confidence", "Sounds like"];
+  const head = ["Artist", "Country", "Genres", "Listeners/month before", "Listeners/month now", "Growth (%)", "Confidence", "Fans also play"];
   const body = state.tray.map((a) => [a.name, country(a.country), a.top_genres || "", Math.round(a.baseline), Math.round(a.recent), Math.round(a.growth * 100), (CONF[a.confidence] || CONF.early)[1], a.soundalike_name || ""].map(cell).join(","));
   const url = URL.createObjectURL(new Blob([[head.map(cell).join(","), ...body].join("\n")], { type: "text/csv;charset=utf-8" }));
   const l = document.createElement("a"); l.href = url; l.download = "echoai-shortlist.csv"; l.click(); URL.revokeObjectURL(url);
@@ -714,3 +717,6 @@ $("views").addEventListener("keydown", (e) => {
   const next = VIEWS[(cur + (e.key === "ArrowRight" ? 1 : -1) + VIEWS.length) % VIEWS.length];
   showView(next, false); $(`view-${next}`).focus();
 });
+
+// shrink the tab bar after the first screenful of scrolling
+addEventListener("scroll", () => document.body.classList.toggle("compact", scrollY > 160), { passive: true });

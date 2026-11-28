@@ -1,3 +1,8 @@
+/* Fonts are stored with the site, so the page looks right offline */
+@font-face { font-family: 'Bricolage Grotesque'; font-style: normal; font-display: swap; font-weight: 200 800; src: url(fonts/bricolage-grotesque-latin-wght-normal.woff2) format('woff2'); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: 'Bricolage Grotesque'; font-style: normal; font-display: swap; font-weight: 200 800; src: url(fonts/bricolage-grotesque-latin-ext-wght-normal.woff2) format('woff2'); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: 'Instrument Sans'; font-style: normal; font-display: swap; font-weight: 400 700; src: url(fonts/instrument-sans-latin-wght-normal.woff2) format('woff2'); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: 'Instrument Sans'; font-style: normal; font-display: swap; font-weight: 400 700; src: url(fonts/instrument-sans-latin-ext-wght-normal.woff2) format('woff2'); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
 /* EchoAI design system. Music Concert palette: plum ink and brand, magenta accent, teal only for "going up", orange for "check this".
    Colors are OKLCH so equal lightness reads as equal brightness. Spacing is a 4px scale. */
 :root {
@@ -499,3 +504,45 @@ h2 { font-family: var(--display); letter-spacing: -.02em; }
 .od-name { position: absolute; left: 18px; top: 50%; transform: translateY(-50%); font-size: 11.5px; font-weight: 600; color: var(--ink-2, var(--ink)); white-space: nowrap; max-width: 96px; overflow: hidden; text-overflow: ellipsis; }
 .od-name.l { left: auto; right: 18px; }
 .od:hover .od-name { z-index: 4; max-width: none; background: var(--paper); padding: 0 4px; border-radius: 4px; }
+
+/* Signal shown by shape and words as well as colour: strong = filled circle, promising = diamond, early = hollow ring */
+.lg, .od::before { box-sizing: border-box; }
+.lg.promising, .od[data-conf="promising"]::before { border-radius: 2px; transform: rotate(45deg) scale(.85); }
+.od[data-conf="promising"]:hover::before { transform: rotate(45deg) scale(1.3); }
+.lg.early { background: none; border: 3px solid oklch(66% 0.05 335); }
+.od[data-conf="early"]::before { background: var(--paper); border: 3px solid oklch(60% 0.06 335); }
+.op-sig, .tile-sig { font-size: 11.5px; font-weight: 600; color: var(--ink-2, var(--ink)); }
+.tile-sig { padding: 0 12px; }
+
+/* Numbers line up in columns and lists */
+body { font-variant-numeric: tabular-nums; }
+
+/* Shorter tab bar once you scroll, so the content gets the room */
+.compact .views button span { display: none; }
+.compact .views button { padding-top: 8px; padding-bottom: 6px; }
+.compact .views button b { font-size: 16px; }
+
+/* Phones: keep the three tabs in one row instead of a tall stack */
+@media (max-width: 640px) {
+  .views { flex-direction: row; }
+  .views button { border-left: 0; border-bottom-width: 3px; padding: 8px 6px 6px; }
+  .views button b { font-size: 14px; }
+}
+
+/* Orbit pictures: a small signal badge (symbol + colour) instead of a text line that collides with dot names */
+.op { position: relative; }
+.op-badge { position: absolute; top: 2%; right: 4%; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; font-weight: 800; color: #fff; background: oklch(55% 0.06 335); border: 2px solid var(--paper); }
+.op[data-conf="strong"] .op-badge { background: var(--up); } .op[data-conf="promising"] .op-badge { background: oklch(62% 0.16 55); }
+
+/* Column charts: keep every bar on the same baseline even when a column lists fewer names */
+.col .nm { min-height: 5.1em; align-content: start; }
+
+/* Phones: the header keeps only what fits; editing the definition is a laptop task */
+@media (max-width: 640px) { #open-explore { display: none; } .top-nav { gap: 10px; } }
+@media (max-width: 640px) {
+  .top-nav .link-btn { white-space: nowrap; }
+  /* mix cover: small collage beside the title instead of a full-screen square */
+  .mix-cover { display: grid; grid-template-columns: 112px 1fr; column-gap: 14px; align-items: center; }
+  .mix-tiles { grid-row: span 2; }
+  .mix-cover .btn { grid-column: 1 / -1; margin-top: 12px; }
+}
