@@ -26,6 +26,23 @@ The application will automatically initialize the DuckDB in-memory analytical en
 
 ---
 
+## 🗂️ Running on the full dataset (610k artists)
+
+The "sounds like" matching and the evidence checks are heavy, so they are computed once and saved as small files:
+
+```bash
+python -m backend.precompute   # about 15 seconds, writes data/cache/*.parquet (gitignored)
+python run.py                  # now starts in a couple of seconds
+```
+
+Without the cache the app still works on the small demo data, but the full dataset will be slow and can run out of memory.
+
+## 🧭 How the page works
+
+**Find → Verify → Shortlist.** Rank by growth, optionally rank by closeness to an artist you already playlist ("sounds like"), open any artist for four plain-language checks (sustained, not a one-song wonder, a meaningful gain, fans return), then copy or download your shortlist.
+
+---
+
 ## 🎯 What is an "Emerging Artist"?
 
 Traditional discovery relies solely on raw stream counts, which biases toward established viral hits. EchoAI identifies emerging acts using a rigorous, multi-factor analytical gate:

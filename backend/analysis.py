@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Optional
 
 import duckdb
+import numpy as np
 import pandas as pd
 
 
@@ -35,6 +36,9 @@ def _resolve_data_dir() -> Path:
 
 
 DATA_DIR = _resolve_data_dir()
+CACHE_DIR = Path(__file__).resolve().parent.parent / "data" / "cache"   # written by backend/precompute.py
+# The cache is for the full dataset only, never for the small demo fixture in data/clean.
+USE_CACHE = DATA_DIR != Path(__file__).resolve().parent.parent / "data" / "clean" and (CACHE_DIR / "soundalikes.parquet").exists()
 MONTHS = (202603, 202604, 202605, 202606, 202607, 202608)
 BASELINE_MONTHS, RECENT_MONTHS = MONTHS[:3], MONTHS[3:]
 DEFAULTS = dict(min_release="2023-01-01", min_baseline=5, size_pct=0.90, growth_pct=0.90)  # D7, D8
@@ -55,6 +59,7 @@ def _con():
 @lru_cache(maxsize=1)
 def _con_once():
     con = duckdb.connect()
+    con.execute("SET memory_limit='2GB'")  # stay well inside a laptop's RAM
     for t in ("artists_clean", "artist_month_clean", "user_artist_clean", "recording_month", "users_flagged"):
         parquet_path = DATA_DIR / f"{t}.parquet"
         con.execute(f"CREATE VIEW {t} AS SELECT * FROM read_parquet('{parquet_path}')")
@@ -71,60 +76,76 @@ def _con_once():
         WHERE ({r}) / 3.0 > 87.33
     """)
 
+    sa_cache, en_cache = CACHE_DIR / "soundalikes.parquet", CACHE_DIR / "engagement.parquet"
+    if DATA_DIR == Path(__file__).resolve().parent.parent / "data" / "clean":
+        sa_cache = en_cache = CACHE_DIR / "_unused_for_fixture"   # the cache is for the full dataset only
     # Precompute top soundalike match for each artist
-    con.execute("""
-        CREATE VIEW artist_soundalikes AS
-        WITH fans_count AS (
-            SELECT artist_id, count(distinct user_id) as total_fans
-            FROM user_artist_clean
-            GROUP BY artist_id
-        ),
-        overlap AS (
-            SELECT ua1.artist_id AS target_id, ua2.artist_id AS est_id, e.name AS est_name,
-                   count(distinct ua1.user_id) AS shared,
-                   count(distinct ua1.user_id)::double / NULLIF(fc.total_fans, 0) AS share,
-                   ROW_NUMBER() OVER (PARTITION BY ua1.artist_id ORDER BY count(distinct ua1.user_id) DESC, e.recent DESC) as rn
-            FROM user_artist_clean ua1
-            JOIN user_artist_clean ua2 ON ua1.user_id = ua2.user_id AND ua1.artist_id <> ua2.artist_id
-            JOIN established_artists e ON e.artist_id = ua2.artist_id
-            LEFT JOIN fans_count fc ON fc.artist_id = ua1.artist_id
-            GROUP BY ua1.artist_id, ua2.artist_id, e.name, e.recent, fc.total_fans
-        )
-        SELECT target_id, est_id, est_name, shared, share FROM overlap WHERE rn = 1
-    """)
+    if sa_cache.exists():   # fast path: built once by `python -m backend.precompute`
+        con.execute(f"CREATE VIEW artist_soundalikes AS SELECT target_id, est_id, est_name, shared, share FROM read_parquet('{sa_cache}')")
+    else:
+        con.execute("""
+            CREATE VIEW artist_soundalikes AS
+            WITH fans_count AS (
+                SELECT artist_id, count(distinct user_id) as total_fans
+                FROM user_artist_clean
+                GROUP BY artist_id
+            ),
+            overlap AS (
+                SELECT ua1.artist_id AS target_id, ua2.artist_id AS est_id, e.name AS est_name,
+                       count(distinct ua1.user_id) AS shared,
+                       count(distinct ua1.user_id)::double / NULLIF(fc.total_fans, 0) AS share,
+                       ROW_NUMBER() OVER (PARTITION BY ua1.artist_id ORDER BY count(distinct ua1.user_id) DESC, e.recent DESC) as rn
+                FROM user_artist_clean ua1
+                JOIN user_artist_clean ua2 ON ua1.user_id = ua2.user_id AND ua1.artist_id <> ua2.artist_id
+                JOIN established_artists e ON e.artist_id = ua2.artist_id
+                LEFT JOIN fans_count fc ON fc.artist_id = ua1.artist_id
+                GROUP BY ua1.artist_id, ua2.artist_id, e.name, e.recent, fc.total_fans
+            )
+            SELECT target_id, est_id, est_name, shared, share FROM overlap WHERE rn = 1
+        """)
+
 
     # Precompute engagement & retention telemetry:
     # 1. Stickiness ratio = total scrobbles / distinct listeners
     # 2. Audience retention = average months active across window
     # 3. Track dependency = top track recent listeners / artist recent listeners
-    con.execute("""
-        CREATE VIEW artist_engagement AS
-        WITH listens_agg AS (
-            SELECT artist_id, sum(listens) as total_listens, sum(listeners) as sum_listeners,
-                   sum(listens)::double / NULLIF(sum(listeners), 0) as stickiness
-            FROM artist_month_clean
-            GROUP BY artist_id
-        ),
-        users_agg AS (
-            SELECT artist_id, avg(months_active) as retention_months
-            FROM user_artist_clean
-            GROUP BY artist_id
-        ),
-        tracks_agg AS (
-            SELECT artist_mbid, max(listeners)/3.0 as top_track_recent
-            FROM recording_month
-            WHERE month IN (202606, 202607, 202608)
-            GROUP BY artist_mbid
-        )
-        SELECT a.artist_id,
-               round(coalesce(la.stickiness, 1.0), 2) as stickiness,
-               round(coalesce(ua.retention_months, 1.0), 1) as retention_months,
-               round(coalesce(ta.top_track_recent, 0.0), 1) as top_track_recent
-        FROM artists_clean a
-        LEFT JOIN listens_agg la ON la.artist_id = a.artist_id
-        LEFT JOIN users_agg ua ON ua.artist_id = a.artist_id
-        LEFT JOIN tracks_agg ta ON ta.artist_mbid = a.artist_mbid
-    """)
+    if en_cache.exists():
+        con.execute(f"""
+            CREATE VIEW artist_engagement AS
+            SELECT a.artist_id, coalesce(e.stickiness, 1.0) AS stickiness,
+                   coalesce(e.retention_months, 1.0) AS retention_months,
+                   coalesce(e.top_track_recent, 0.0) AS top_track_recent
+            FROM artists_clean a LEFT JOIN read_parquet('{en_cache}') e ON e.artist_id = a.artist_id""")
+    else:
+        con.execute("""
+            CREATE VIEW artist_engagement AS
+            WITH listens_agg AS (
+                SELECT artist_id, sum(listens) as total_listens, sum(listeners) as sum_listeners,
+                       sum(listens)::double / NULLIF(sum(listeners), 0) as stickiness
+                FROM artist_month_clean
+                GROUP BY artist_id
+            ),
+            users_agg AS (
+                SELECT artist_id, avg(months_active) as retention_months
+                FROM user_artist_clean
+                GROUP BY artist_id
+            ),
+            tracks_agg AS (
+                SELECT artist_mbid, max(listeners)/3.0 as top_track_recent
+                FROM recording_month
+                WHERE month IN (202606, 202607, 202608)
+                GROUP BY artist_mbid
+            )
+            SELECT a.artist_id,
+                   round(coalesce(la.stickiness, 1.0), 2) as stickiness,
+                   round(coalesce(ua.retention_months, 1.0), 1) as retention_months,
+                   round(coalesce(ta.top_track_recent, 0.0), 1) as top_track_recent
+            FROM artists_clean a
+            LEFT JOIN listens_agg la ON la.artist_id = a.artist_id
+            LEFT JOIN users_agg ua ON ua.artist_id = a.artist_id
+            LEFT JOIN tracks_agg ta ON ta.artist_mbid = a.artist_mbid
+        """)
+
 
     # Master metrics view
     con.execute(f"""
@@ -166,6 +187,19 @@ def thresholds(min_baseline=5, size_pct=0.90, growth_pct=0.90):
     return {"recent_cutoff": float(row[0]), "growth_cutoff": float(row[1]), "n_scored": int(row[2])}
 
 
+@lru_cache(maxsize=64)
+def _seed_penetration(seed_id: int) -> float:
+    """Share of all listeners in the sample who play this seed: the 'by chance' baseline for lift."""
+    c = _con().cursor()
+    meta = CACHE_DIR / "meta.parquet"
+    if USE_CACHE and meta.exists():
+        n = c.execute(f"SELECT n_users FROM read_parquet('{meta}')").fetchone()[0]
+    else:
+        n = c.execute("SELECT count(DISTINCT user_id) FROM user_artist_clean").fetchone()[0]
+    k = c.execute("SELECT count(*) FROM user_artist_clean WHERE artist_id = ?", [seed_id]).fetchone()[0]
+    return k / n if n else 0.0
+
+
 def seed_options():
     """Established benchmark acts (recent > 87.3/mo) for the Seed Artist Matchmaker."""
     return _df("""
@@ -175,12 +209,62 @@ def seed_options():
     """)
 
 
-def shortlist(min_release=DEFAULTS["min_release"], min_baseline=5, size_pct=0.90, growth_pct=0.90,
+CHECK_COLS = {"sustained": "chk_every_month", "songs": "chk_many_tracks", "gain": "chk_real_gain", "fans": "chk_fans_return"}
+
+
+def add_evidence(df):
+    """Four plain-language 'is this real?' checks per artist (True / False / None = no data).
+    Rules of thumb for curators, not statistical tests; shown as a checklist in the UI."""
+    if df.empty:
+        for c in ("chk_every_month", "chk_many_tracks", "chk_real_gain", "chk_fans_return"):
+            df[c] = pd.Series(dtype="object")
+        df["confidence"] = pd.Series(dtype="object")
+        return df
+    base = df[["listeners_2026_03", "listeners_2026_04", "listeners_2026_05"]].mean(axis=1)
+    rec = df[["listeners_2026_06", "listeners_2026_07", "listeners_2026_08"]]
+    checks = {
+        "chk_every_month": rec.min(axis=1) >= base,                 # up in each of Jun, Jul, Aug, not one spike
+        "chk_many_tracks": (df.track_dependency < 0.65).where(df.track_dependency > 0),  # None when no track data
+        "chk_real_gain": (df.recent - df.baseline) >= 10,           # at least 10 more listeners a month
+        "chk_fans_return": df.stickiness > 3.0,                     # fans replay: >3 listens per listener
+    }
+    for k, v in checks.items():
+        df[k] = v.astype(object).where(v.notna(), None)
+    fails = sum((df[k] == False).astype(int) for k in checks)   # noqa: E712
+    known = sum(df[k].notna().astype(int) for k in checks)
+    df["confidence"] = np.select([(fails == 0) & (known >= 3), fails <= 1], ["strong", "promising"], "early")
+    return df
+
+
+def seed_search(q: str = "", limit: int = 8):
+    """Type-ahead for 'sounds like': established acts whose name matches q, biggest first."""
+    return _df("""SELECT artist_id, name, country, top_genres, recent FROM established_artists
+                  WHERE lower(name) LIKE ? ORDER BY recent DESC, name LIMIT ?""",
+               [f"%{q.strip().lower()}%", int(limit)])
+
+
+def market_summary():
+    """Real counts for the page header: nothing in the UI is hardcoded."""
+    n_artists = int(_con().cursor().execute("SELECT count(*) FROM artists_clean").fetchone()[0])
+    s = shortlist()
+    t = thresholds()
+    return {
+        "n_artists": n_artists,
+        "n_scored": t["n_scored"],
+        "n_emerging": len(s),
+        "is_sample": n_artists < 1000,
+        "recent_cutoff": t["recent_cutoff"],
+        "growth_cutoff": t["growth_cutoff"],
+        "genre_coverage": round(float(s.top_genres.notna().mean()), 2) if len(s) else 0.0,
+    }
+
+
+def _shortlist(min_release=DEFAULTS["min_release"], min_baseline=5, size_pct=0.90, growth_pct=0.90,
               genre: Optional[str] = None, country: Optional[str] = None, preset: Optional[str] = None,
               seed_id: Optional[int] = None, velocity: Optional[str] = None,
               size_tier: Optional[str] = None, search: Optional[str] = None,
               scope: str = "emerging", status: Optional[str] = None,
-              sort_by: Optional[str] = "growth_desc"):
+              sort_by: Optional[str] = "growth_desc", limit: Optional[int] = None):
     """Artists from the catalog. scope='emerging' filters for the qualified shortlist (D8).
     scope='all' returns the broader artist population for exploration and benchmarking."""
     t = thresholds(min_baseline, size_pct, growth_pct)
@@ -231,9 +315,43 @@ def shortlist(min_release=DEFAULTS["min_release"], min_baseline=5, size_pct=0.90
         where_clauses.append("(NOT (baseline >= ? AND recent <= ? AND growth >= ? AND first_release_date >= CAST(? AS DATE)) AND recent <= ?)")
         params.extend([min_baseline, t["recent_cutoff"], t["growth_cutoff"], min_release, t["recent_cutoff"]])
 
+    elif status == "near":
+        # Right size, new enough, big enough to start with: only the growth bar was missed.
+        where_clauses.append("baseline >= ? AND recent <= ? AND growth < ? AND first_release_date >= CAST(? AS DATE)")
+        params.extend([min_baseline, t["recent_cutoff"], t["growth_cutoff"], min_release])
+
     if genre:
         where_clauses.append("list_contains(string_split(top_genres, '; '), ?)")
         params.append(genre)
+
+    # "Sounds like": rank artists by how much more than chance their listeners also play the seed.
+    # Popular seeds overlap with almost everyone, so this is a ranking (closest first), not a yes/no filter.
+    seed_with, seed_params, seed_cols = "", [], ""
+    if seed_id:
+        pen = _seed_penetration(int(seed_id))
+        cu = CACHE_DIR / "cand_users.parquet"
+        if USE_CACHE and cu.exists():   # light path: only the ~9k candidate artists' listeners, not all 17M rows
+            ss_sql = f"""ss AS (SELECT a.artist_id, count(*) AS seed_shared FROM read_parquet('{cu}') a
+                             JOIN (SELECT user_id FROM user_artist_clean WHERE artist_id = ?) s USING (user_id)
+                             WHERE a.artist_id <> ? GROUP BY 1),
+                         fn AS (SELECT artist_id, count(*) AS n FROM read_parquet('{cu}') GROUP BY 1),"""
+            extra = [int(seed_id), int(seed_id)]
+        else:
+            ss_sql = """ss AS (SELECT a.artist_id, count(*) AS seed_shared FROM user_artist_clean a
+                             JOIN user_artist_clean s ON s.user_id = a.user_id AND s.artist_id = ? GROUP BY 1),
+                         fn AS (SELECT artist_id, count(*) AS n FROM user_artist_clean WHERE artist_id IN (SELECT artist_id FROM ss) GROUP BY 1),"""
+            extra = [int(seed_id)]
+        min_shared, min_lift = (5, 2.0) if USE_CACHE else (3, 0.0)   # the 58-artist demo fixture is too small for the strict bar
+        seed_with = "WITH " + ss_sql + f"""
+                       seedshare AS (SELECT ss.artist_id, ss.seed_shared, ss.seed_shared::DOUBLE / fn.n AS seed_share,
+                                            ss.seed_shared::DOUBLE / fn.n / {max(pen, 1e-9)} AS seed_lift
+                                     FROM ss JOIN fn USING (artist_id)
+                                     WHERE ss.seed_shared >= {min_shared} AND ss.seed_shared::DOUBLE / fn.n / {max(pen, 1e-9)} >= {min_lift}) """   # real overlap only: 5+ shared fans and 2x more likely than a random listener
+        seed_params = extra
+        where_clauses.append("artist_id IN (SELECT artist_id FROM seedshare)")
+        seed_cols = ", seed_share, seed_lift"
+
+    facet_where, facet_params = list(where_clauses), list(params)   # same filters, minus country, for the dropdown counts
 
     if country:
         if country == "Unknown":
@@ -241,16 +359,6 @@ def shortlist(min_release=DEFAULTS["min_release"], min_baseline=5, size_pct=0.90
         else:
             where_clauses.append("country = ?")
             params.append(country)
-
-    # Seed Artist Matchmaker (co-listening audience match)
-    if seed_id:
-        where_clauses.append("""artist_id IN (
-            SELECT ua1.artist_id
-            FROM user_artist_clean ua1
-            JOIN user_artist_clean ua2 ON ua1.user_id = ua2.user_id
-            WHERE ua2.artist_id = ?
-        )""")
-        params.append(int(seed_id))
 
     # Velocity Filter
     if velocity == "explosive":
@@ -277,7 +385,9 @@ def shortlist(min_release=DEFAULTS["min_release"], min_baseline=5, size_pct=0.90
     where_sql = (" WHERE " + " AND ".join(where_clauses)) if where_clauses else ""
     
     # Sorting
-    if sort_by == "listeners_desc":
+    if seed_id:
+        order_sql = " ORDER BY seed_lift * recent / (recent + 10.0) DESC, growth DESC"   # shrink tiny audiences so 5-fan artists cannot top the list
+    elif sort_by == "listeners_desc":
         order_sql = " ORDER BY recent DESC, growth DESC"
     elif sort_by == "listeners_asc":
         order_sql = " ORDER BY recent ASC, growth DESC"
@@ -286,14 +396,46 @@ def shortlist(min_release=DEFAULTS["min_release"], min_baseline=5, size_pct=0.90
     else:
         order_sql = " ORDER BY growth DESC, recent DESC"
 
-    sql = f"SELECT {cols} FROM artist_metrics{where_sql}{order_sql}"
+    frm = "artist_metrics LEFT JOIN seedshare USING (artist_id)" if seed_id else "artist_metrics"
+    sql = f"{seed_with}SELECT {cols}{seed_cols} FROM {frm}{where_sql}{order_sql}"
+    params = seed_params + params
+    total, facets = None, []
+    if limit:
+        total = int(_con().cursor().execute(f"{seed_with}SELECT count(*) FROM artist_metrics{where_sql}", seed_params + params[len(seed_params) + 9:]).fetchone()[0])
+        sql += f" LIMIT {int(limit)}"
+        fw = (" WHERE " + " AND ".join(facet_where)) if facet_where else ""
+        facets = _con().cursor().execute(
+            f"{seed_with}SELECT coalesce(nullif(country, ''), 'Unknown') AS c, count(*) FROM artist_metrics{fw} GROUP BY 1 ORDER BY 2 DESC, 1",
+            seed_params + facet_params[9:]).fetchall()
 
-    return _df(sql, params)
+    out = add_evidence(_df(sql, params))
+    out.attrs["total"] = len(out) if total is None else total
+    out.attrs["countries"] = [{"country": c, "n": int(n)} for c, n in facets] if total is not None else []
+    return out
+
+
+
+def shortlist(*args, checks=None, **kw):
+    """_shortlist plus an optional filter: keep only artists that pass every named check (see CHECK_COLS).
+    The evidence checks are computed after the SQL runs, so with `checks` we fetch everything, filter, then apply country and limit here."""
+    cols = [CHECK_COLS[c] for c in (checks or []) if c in CHECK_COLS]
+    if not cols:
+        return _shortlist(*args, **kw)
+    country, limit = kw.pop("country", None), kw.pop("limit", None)
+    base = _shortlist(*args, country=None, limit=None, **kw)
+    base = base[(base[cols] == True).all(axis=1)]   # noqa: E712  (None = no data counts as not passed)
+    cn = base.country.fillna("").replace("", "Unknown")
+    countries = [{"country": k, "n": int(v)} for k, v in cn.value_counts().items()]
+    if country:
+        base = base[cn == country]
+    out = base.head(limit) if limit else base
+    out.attrs["total"], out.attrs["countries"] = int(len(base)), countries
+    return out
 
 
 def artist_profile(artist_id: int):
     """One artist's metadata and metrics (one-row DataFrame)."""
-    return _df("SELECT * FROM artist_metrics WHERE artist_id = ?", [artist_id])
+    return add_evidence(_df("SELECT * FROM artist_metrics WHERE artist_id = ?", [artist_id]))
 
 
 def artist_trend(artist_id: int):
@@ -430,3 +572,75 @@ def _check():
 
 if __name__ == "__main__":
     _check()
+
+
+def insights(df, genre=None, country=None):
+    """Plain-language findings + country/genre counts for the emerging set `df` (all rows, no genre/country filter applied yet)."""
+    import pandas as pd
+    d = df.copy()
+    d["_c"] = d.country.fillna("").replace("", "Unknown")
+    d["_g"] = d.top_genres.fillna("").map(lambda t: [x for x in t.split("; ") if x])
+    has = lambda gs: genre in gs
+    by_genre = d if not genre else d[d._g.map(has)]            # country bars respect the genre pick
+    by_country = d if not country else d[d._c == country]      # genre bars respect the country pick
+    cur = by_genre if not country else by_genre[by_genre._c == country]
+    countries = by_genre._c.value_counts()
+    ex = by_country.explode("_g")
+    genres = ex[ex._g.notna()].groupby("_g").agg(n=("artist_id", "nunique"), med=("growth", "median")).sort_values("n", ascending=False)
+    out = {"n": int(len(cur)),
+           "countries": [{"country": k, "n": int(v)} for k, v in countries.head(10).items()],
+           "genres": [{"genre": k, "n": int(r.n)} for k, r in genres.head(10).iterrows()],
+           "untagged_genre": int((by_country._g.map(len) == 0).sum()), "n_scope": int(len(by_country)), "cards": []}
+    if len(cur) < 3:
+        return out
+    out.update(_more_views(cur))
+    cards = out["cards"]
+    med_gain = int(round((cur.recent - cur.baseline).median()))
+    cards.append({"kicker": "Typical pick", "big": f"+{med_gain}", "text": f"listeners a month is the median gain. Median growth is +{int(round(cur.growth.median() * 100))}%, from a small base.", "action": None})
+    known = countries.drop("Unknown", errors="ignore")
+    if len(known):
+        top = known.index[0]
+        cards.append({"kicker": "Where", "big": str(top), "text": f"has the most emerging artists here: {int(known.iloc[0])} of {len(by_genre)}. {int(round(countries.get('Unknown', 0) / len(by_genre) * 100))}% have no country listed.", "action": {"type": "country", "value": top}})
+    big = genres[genres.n >= 8]
+    if len(big):
+        k = big.med.idxmax()
+        cards.append({"kicker": "Fastest genre", "big": k, "text": f"has the highest median growth (+{int(round(big.med.max() * 100))}%) among genres with 8+ artists.", "action": {"type": "genre", "value": k}})
+    strong = int(round((cur.confidence == "strong").mean() * 100))
+    rates = []
+    for label, col in (("Growth is sustained", "chk_every_month"), ("Not a one-song wonder", "chk_many_tracks"), ("A meaningful gain", "chk_real_gain"), ("Fans keep coming back", "chk_fans_return")):
+        v = cur[col].dropna()
+        rates.append({"label": label, "pct": int(round((v == True).mean() * 100)) if len(v) else None})   # noqa: E712
+    cards.append({"kicker": "How reliable", "big": f"{strong}%", "text": "pass all four evidence checks. How many pass each one:", "items": rates, "action": None})
+    new = int(round(((cur.listeners_2026_03 == 0) | (cur.listeners_2026_04 == 0) | (cur.listeners_2026_05 == 0)).mean() * 100))
+    cards.append({"kicker": "How new", "big": f"{new}%", "text": "had little or no audience in spring, so they are brand new rather than steady growers.", "action": {"type": "kind", "value": "new"} if new >= 3 else None})
+    return out
+
+
+def _more_views(cur):
+    """Four extra lenses on the current set: gateway artists, superfans, breakout months, debut-year cohorts."""
+    import numpy as np
+    r = {}
+    # 1. gateway artists: established acts that the most emerging artists' listeners also play
+    g = cur.dropna(subset=["soundalike_id", "soundalike_name"]).groupby(["soundalike_id", "soundalike_name"]).agg(
+        n=("artist_id", "count"), med=("growth", "median"), share=("soundalike_share", "median")).reset_index().sort_values(["n", "med"], ascending=False).head(8)
+    r["gateways"] = [{"artist_id": int(x.soundalike_id), "name": x.soundalike_name, "n": int(x.n), "growth": float(x.med), "share": float(x.share)} for x in g.itertuples()]
+    # 2. superfans: most plays per listener (small, devoted audiences)
+    sf = cur[cur.stickiness.notna()].nlargest(6, "stickiness")
+    r["superfans"] = [{"artist_id": int(x.artist_id), "name": x.name, "plays": float(x.stickiness), "recent": float(x.recent)} for x in sf.itertuples()]
+    # 3. breakout month: the month with each artist's biggest jump
+    cols = [f"listeners_2026_0{m}" for m in range(3, 9)]
+    v = cur[cols].to_numpy(dtype=float)
+    diff = np.diff(v, axis=1)
+    best = diff.argmax(axis=1)
+    ok = diff.max(axis=1) > 0
+    names = ["Apr", "May", "Jun", "Jul", "Aug"]
+    b = []
+    for i, m in enumerate(names):
+        sel = cur[ok & (best == i)].nlargest(3, "growth")
+        b.append({"month": m, "n": int((ok & (best == i)).sum()), "top": [{"artist_id": int(x.artist_id), "name": x.name} for x in sel.itertuples()]})
+    r["breakouts"] = b
+    # 4. debut-year cohorts
+    y = cur.assign(_y=cur.first_release_date.astype(str).str[:4]).query("_y != 'NaT' and _y != 'None' and _y != 'nan'")
+    c = y.groupby("_y").agg(n=("artist_id", "count"), med=("growth", "median"), rec=("recent", "median")).reset_index().sort_values("_y")
+    r["cohorts"] = [{"year": x._1, "n": int(x.n), "growth": float(x.med), "recent": float(x.rec)} for x in c.itertuples()]
+    return r

@@ -1,1044 +1,671 @@
-import { getOptions, getShortlist, getArtist, getTrend, getFans, getTracks } from "./api.js";
-import {
-  renderScatter,
-  renderMultiTrend,
-  renderTrend,
-  renderFans,
-  generateSparklineSvg,
-  setChartZoom,
-} from "./charts.js";
+// EchoAI: Find -> Verify -> Shortlist. State lives in one object; every render reads from it.
+import { getOptions, getShortlist, getArtist, getTrend, getFans, getTracks, getSummary, searchSeeds, getInsights } from "./api.js";
+import { sparkline, trendChart, heat, soundMap } from "./charts.js";
 
-// ---- Single App State ----
+const SEED_HINT = "We match on who listens to both, since genre tags are missing for many artists.";
+const DEFAULTS = { size: 90, growth: 90, year: 2023, base: 5 };
+const STORE = "echoai_shortlist_v4";
+const TUNE = "echoai_tuning_v1"; // written by explore.html (the "Tune & chart" tab)
+const loadTuning = () => { try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(TUNE) || "{}") }; } catch { return { ...DEFAULTS }; } };
 const state = {
-  stage: "launchpad", // 'launchpad' | 'dashboard'
-  filters: {
-    search: "",
-    status: "",
-    genre: "",
-    country: "",
-    size_tier: "",
-    sort_by: "growth_desc",
-  },
-  sliders: {
-    min_release: "2023-01-01",
-    growth_pct: 0.90,
-    size_pct: 0.90,
-    min_baseline: 5,
-  },
-  defaults: {},
-  viewMode: "cards", // 'cards' | 'table'
-  chartMode: "scatter", // 'scatter' | 'trajectories'
-  zoomMode: "auto", // 'auto' | 'emerging' | 'superstars' | 'velocity'
-  scope: "emerging", // 'emerging' | 'all'
-  activeMission: "🌟 The Official Emerging Shortlist",
-  rows: [],
-  thresholds: null,
-  selectedId: null,
-  tray: [],
-  page: 0,
+  kind: "rising", seed: null, country: "", genre: "", checks: new Set(), ins: null, view: "list", s: loadTuning(), cmp: new Set(),
+  rows: [], total: 0, countries: [], near: [], th: null, summary: null, popularSeeds: [],
+  shown: 12, selected: null, seq: 0, tray: [], detail: null,
 };
 
-const PAGE_SIZE = 24;
-const STORAGE_KEY = "echoai_curator_tray_v3";
-let mainChart = null;
-let trendChart = null;
-let listSeq = 0;
-let filterDebounceTimer = null;
-let detailArtist = null;
-
 const $ = (id) => document.getElementById(id);
-const esc = (s) =>
-  String(s ?? "").replace(
-    /[&<>"']/g,
-    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])
-  );
-const unk = (v) => (v == null || v === "" || v === "None" ? "Unknown" : esc(v));
-const f1 = (x) => (x == null || isNaN(x) ? "0.0" : Number(x).toFixed(1));
-const pct = (x) => (x == null || isNaN(x) ? "+0%" : `+${Math.round(x * 100)}%`);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const n0 = (x) => Math.round(Number(x) || 0).toLocaleString("en-US");
+const pct = (g) => `+${n0(g * 100)}%`;
+let regionNames = null;
+try { regionNames = new Intl.DisplayNames(["en"], { type: "region" }); } catch { /* old browser: show codes */ }
+const country = (c) => { if (!c || c === "Unknown" || c === "None") return "Country unknown"; try { return regionNames?.of(c) || c; } catch { return c; } };
+const genres = (g) => (g ? g.split("; ").slice(0, 2).join(", ") : "no genre tags");
+const year = (d) => (d ? String(d).slice(0, 4) : "unknown");
+const meta = (a) => `${country(a.country)} · ${genres(a.top_genres)} · debuted ${year(a.first_release_date)}`;
+const enc = encodeURIComponent;
+const spotify = (a) => `/api/go/spotify/${a.artist_id}`; // server sends you to their profile when known, else a search
+const youtube = (a) => `/api/go/youtube/${a.artist_id}`;
+const CONF = {
+  strong: ["✓", "Strong signal"], promising: ["◐", "Promising"], early: ["!", "Early signal"],
+};
+const confPill = (c) => `<span class="pill ${c || "early"}"><span aria-hidden="true">${(CONF[c] || CONF.early)[0]}</span>${(CONF[c] || CONF.early)[1]}</span>`;
 
-// Table Column Definitions
-const COLS = [
-  ["name", "Artist", false],
-  ["status", "Category", false],
-  ["country", "Market", false],
-  ["top_genres", "Genre", false],
-  ["trend", "6M Trend", false],
-  ["baseline", "Mar '26", true],
-  ["recent", "Aug '26", true],
-  ["growth", "Growth", true],
-  ["soundalike_name", "Audience Overlap", false],
-];
-
-// ---- Stage Switching (Curator User Flow) ----
-function switchStage(stageName) {
-  state.stage = stageName;
-  const launchpad = $("stage-launchpad");
-  const dashboard = $("stage-dashboard");
-
-  if (stageName === "dashboard") {
-    if (launchpad) {
-      launchpad.hidden = true;
-      launchpad.style.display = "none";
-    }
-    if (dashboard) {
-      dashboard.hidden = false;
-      dashboard.style.display = "block";
-    }
-    window.scrollTo({ top: 0, behavior: "smooth" });
-    if (state.rows.length === 0) {
-      loadList();
-    } else {
-      drawList();
-    }
-  } else {
-    if (dashboard) {
-      dashboard.hidden = true;
-      dashboard.style.display = "none";
-    }
-    if (launchpad) {
-      launchpad.hidden = false;
-      launchpad.style.display = "block";
-    }
-    window.scrollTo({ top: 0, behavior: "smooth" });
+// ---------- storage ----------
+try { state.tray = JSON.parse(localStorage.getItem(STORE) || "[]"); } catch { state.tray = []; }
+const saveTray = () => { try { localStorage.setItem(STORE, JSON.stringify(state.tray)); } catch { /* private mode */ } };
+const inTray = (id) => state.tray.some((t) => t.artist_id === id);
+function toggleTray(a) {
+  if (inTray(a.artist_id)) state.tray = state.tray.filter((t) => t.artist_id !== a.artist_id);
+  else {
+    const keep = ["artist_id", "name", "country", "top_genres", "baseline", "recent", "growth", "confidence", "soundalike_name"];
+    state.tray.push(Object.fromEntries(keep.map((k) => [k, a[k] ?? null])));
+    toast(`${a.name} added to your shortlist`);
   }
+  saveTray(); renderTrayCount(); refreshAddButtons(); if (!$("tray").hidden) renderTray();
 }
 
-// ---- Storage: Shortlist Tray ----
-function loadTrayFromStorage() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      state.tray = JSON.parse(raw);
-    }
-  } catch (e) {
-    state.tray = [];
-  }
-}
-
-function saveTrayToStorage() {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state.tray));
-  } catch (e) {
-    console.warn("Could not save tray to storage", e);
-  }
-}
-
-// ---- Query Builder ----
-function buildQuery() {
-  const f = state.filters;
-  const s = state.sliders;
-  const q = {
-    min_release: s.min_release || "2023-01-01",
-    min_baseline: s.min_baseline != null ? s.min_baseline : 5,
-    size_pct: s.size_pct != null ? s.size_pct : 0.90,
-    growth_pct: s.growth_pct != null ? s.growth_pct : 0.90,
-    scope: state.scope,
-    sort_by: f.sort_by || "growth_desc",
-  };
-
-  if (f.search) q.search = f.search;
-  if (f.status) q.status = f.status;
-  if (f.genre) q.genre = f.genre;
-  if (f.country) q.country = f.country;
-  if (f.size_tier) q.size_tier = f.size_tier;
-
-  return q;
-}
-
-function syncFilterInputs() {
-  const f = state.filters;
-  if ($("f-search")) $("f-search").value = f.search || "";
-  if ($("f-status")) $("f-status").value = f.status || "";
-  if ($("f-genre")) $("f-genre").value = f.genre || "";
-  if ($("f-country")) $("f-country").value = f.country || "";
-  if ($("f-tier")) $("f-tier").value = f.size_tier || "";
-  if ($("f-sort")) $("f-sort").value = f.sort_by || "growth_desc";
-}
-
-function syncSliderInputs() {
-  const s = state.sliders;
-  if ($("slider-release-year") && s.min_release) {
-    const yr = s.min_release.split("-")[0];
-    $("slider-release-year").value = yr;
-    $("val-release-year").textContent = `Debuted ≥ Jan 1, ${yr}`;
-  }
-  if ($("slider-growth-pct") && s.growth_pct != null) {
-    const pctVal = Math.round(s.growth_pct * 100);
-    $("slider-growth-pct").value = pctVal;
-    const note = pctVal >= 95 ? " (Ultra-Breakout)" : pctVal === 90 ? " (Strict Default)" : "";
-    $("val-growth-pct").textContent = `≥ ${pctVal}th Pct${note}`;
-  }
-  if ($("slider-size-pct") && s.size_pct != null) {
-    const pctVal = Math.round(s.size_pct * 100);
-    $("slider-size-pct").value = pctVal;
-    $("val-size-pct").textContent = `≤ ${pctVal}th Pct Size`;
-  }
-  if ($("slider-baseline") && s.min_baseline != null) {
-    $("slider-baseline").value = s.min_baseline;
-    $("val-baseline").textContent = `≥ ${s.min_baseline} Listeners`;
-  }
-}
-
-function readFilterInputs() {
-  state.filters = {
-    search: $("f-search") ? $("f-search").value.trim() : "",
-    status: $("f-status") ? $("f-status").value || "" : "",
-    genre: $("f-genre") ? $("f-genre").value || "" : "",
-    country: $("f-country") ? $("f-country").value || "" : "",
-    size_tier: $("f-tier") ? $("f-tier").value || "" : "",
-    sort_by: $("f-sort") ? $("f-sort").value || "growth_desc" : "growth_desc",
+// ---------- query ----------
+function params(extra = {}) {
+  const s = state.s;
+  return {
+    min_release: `${s.year}-01-01`, min_baseline: s.base, size_pct: s.size / 100, growth_pct: s.growth / 100,
+    country: state.country, genre: state.genre, checks: [...state.checks].join(","), seed_id: state.seed?.artist_id,
+    preset: state.kind === "steady" ? "steady" : state.kind === "new" ? "debut" : "",
+    sort_by: "growth_desc", ...extra,
   };
 }
 
-function onFilterChange() {
-  readFilterInputs();
-  clearTimeout(filterDebounceTimer);
-  filterDebounceTimer = setTimeout(() => {
-    state.page = 0;
-    loadList();
-  }, 200);
-}
-
-// ---- Shortlist Fetch & Presentation ----
-async function loadList() {
-  const seq = ++listSeq;
-  $("list-msg").style.display = "block";
-  $("list-msg").innerHTML = "<div>Scanning database…</div>";
-
+async function load() {
+  const my = ++state.seq;
+  $("result-line").textContent = "Finding artists…";
   try {
-    const res = await getShortlist(buildQuery());
-    if (seq !== listSeq) return;
-
-    state.rows = res.artists;
-    state.thresholds = res.thresholds;
-
-    const count = state.rows.length;
-    $("kpi-count").textContent = count.toLocaleString();
-    $("kpi-size").textContent = `≤ ${f1(res.thresholds.recent_cutoff)} /mo`;
-    $("kpi-growth").textContent = `≥ ${pct(res.thresholds.growth_cutoff)}`;
-
-    // Update dynamic KPI labels to reflect slider values
-    const growthPctVal = Math.round((state.sliders.growth_pct || 0.90) * 100);
-    const sizePctVal = Math.round((state.sliders.size_pct || 0.90) * 100);
-    if ($("kpi-growth-label")) $("kpi-growth-label").textContent = `Min Growth Rate (${growthPctVal}th %)`;
-    if ($("kpi-size-label")) $("kpi-size-label").textContent = `Audience Limit (${sizePctVal}th %)`;
-
-    // Dynamic Scope Badges & Descriptions
-    if (state.scope === "emerging") {
-      if ($("scope-count-emerging")) $("scope-count-emerging").textContent = count;
-      if ($("active-mission-pill")) {
-        $("active-mission-pill").textContent = `Curator Studio: 🌟 Emerging Shortlist (${count} Act${count === 1 ? "" : "s"})`;
-      }
-      if ($("scope-description")) {
-        const yr = (state.sliders.min_release || "2023-01-01").split("-")[0];
-        $("scope-description").textContent =
-          `Showing ${count} qualifying emerging act${count === 1 ? "" : "s"} passing the ${growthPctVal}th percentile growth gate (≥ ${pct(res.thresholds.growth_cutoff)}), ${sizePctVal}th percentile audience limit (≤ ${f1(res.thresholds.recent_cutoff)}/mo), and debuted on or after ${yr}.`;
-      }
-    } else {
-      if ($("scope-count-all")) $("scope-count-all").textContent = count;
-      if ($("active-mission-pill")) {
-        $("active-mission-pill").textContent = `Curator Studio: 🌐 Catalog Explorer (${count} Acts)`;
-      }
-      if ($("scope-description")) {
-        $("scope-description").textContent =
-          `Showing all ${count} catalog artists. Benchmarking emerging acts against mainstream talent.`;
-      }
-    }
-
-    // Top anchor
-    const topSound = state.rows.find((r) => r.soundalike_name)?.soundalike_name || "BTS";
-    $("kpi-anchor").textContent = `${topSound} (89%)`;
-
-    // Dynamic Heading
-    if (state.filters.search) {
-      $("results-heading").textContent = `Search Results: "${esc(state.filters.search)}"`;
-      $("kpi-count-label").textContent = "Artists Found";
-    } else if (state.filters.status === "emerging" || state.scope === "emerging") {
-      $("results-heading").textContent = `Qualifying Emerging Artists (${count} Acts at ${growthPctVal}th % Growth)`;
-      $("kpi-count-label").textContent = "Qualifying Emerging Acts";
-    } else if (state.filters.status === "established") {
-      $("results-heading").textContent = "Established Mainstream Benchmarks";
-      $("kpi-count-label").textContent = "Benchmark Superstars";
-    } else {
-      $("results-heading").textContent = "All Catalog Artists (Benchmarking View)";
-      $("kpi-count-label").textContent = "Artists in Database";
-    }
-
-    drawList();
-  } catch (e) {
-    if (seq !== listSeq) return;
-    $("cards-view").innerHTML = "";
-    $("table-view").hidden = true;
-    $("table-view").style.display = "none";
-    $("list-msg").style.display = "block";
-    $("list-msg").innerHTML = `
-      <div style="color:var(--text-secondary);">
-        Failed to fetch artists. Please ensure backend is running.
-        <br><button type="button" id="btn-retry-list" class="btn-secondary" style="margin-top:10px;">Retry</button>
-      </div>`;
-    $("btn-retry-list")?.addEventListener("click", loadList);
-  }
-}
-
-function drawList() {
-  const total = state.rows.length;
-  const empty = total === 0;
-
-  $("list-msg").style.display = empty ? "block" : "none";
-  if (empty) {
-    $("cards-view").innerHTML = "";
-    $("cards-view").style.display = "none";
-    $("cards-view").hidden = true;
-    $("table-view").hidden = true;
-    $("table-view").style.display = "none";
-    $("list-msg").innerHTML = `
-      <div style="padding: 24px; color:var(--text-secondary);">
-        <b>No artists matched your filter criteria.</b><br>
-        Try loosening threshold sliders, clearing search keywords, or clicking <b>"Reset"</b>.
-      </div>`;
-    $("results-counter").textContent = "0 artists found";
-    drawMainChart();
-    return;
-  }
-
-  $("results-counter").textContent = `Showing ${total} artist${total === 1 ? "" : "s"}`;
-
-  drawMainChart();
-
-  // Robust View Switching
-  if (state.viewMode === "cards") {
-    $("btn-view-cards").classList.add("active");
-    $("btn-view-table").classList.remove("active");
-    $("cards-view").hidden = false;
-    $("cards-view").style.display = "grid";
-    $("table-view").hidden = true;
-    $("table-view").style.display = "none";
-    drawCards();
-  } else {
-    $("btn-view-table").classList.add("active");
-    $("btn-view-cards").classList.remove("active");
-    $("cards-view").hidden = true;
-    $("cards-view").style.display = "none";
-    $("table-view").hidden = false;
-    $("table-view").style.display = "block";
-    drawTable();
-  }
-
-  // Auto-select first row if current selected is invalid
-  if (state.selectedId && state.rows.some((r) => r.artist_id === state.selectedId)) {
-    highlightSelected(state.selectedId);
-  } else if (state.rows.length > 0) {
-    selectArtist(state.rows[0].artist_id);
-  }
-}
-
-function drawMainChart() {
-  if (state.stage !== "dashboard") return;
-  const canvas = $("scatter");
-  if (!canvas) return;
-
-  if (state.chartMode === "scatter") {
-    mainChart = renderScatter(
-      canvas,
-      state.rows,
-      state.thresholds,
-      state.selectedId,
-      selectArtist,
-      mainChart,
-      state.zoomMode
-    );
-  } else {
-    mainChart = renderMultiTrend(
-      canvas,
-      state.rows,
-      state.selectedId,
-      selectArtist,
-      mainChart
-    );
-  }
-}
-
-function getSparklineValues(artist) {
-  return [
-    artist.listeners_2026_03 || 0,
-    artist.listeners_2026_04 || 0,
-    artist.listeners_2026_05 || 0,
-    artist.listeners_2026_06 || 0,
-    artist.listeners_2026_07 || 0,
-    artist.listeners_2026_08 || 0,
-  ];
-}
-
-// ---- Clean Cards View ----
-function drawCards() {
-  const total = state.rows.length;
-  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
-  state.page = Math.min(state.page, totalPages - 1);
-
-  const start = state.page * PAGE_SIZE;
-  const slice = state.rows.slice(start, start + PAGE_SIZE);
-
-  $("cards-view").innerHTML = slice
-    .map((a) => {
-      const sparkSvg = generateSparklineSvg(getSparklineValues(a), 110, 24);
-      const isSelected = a.artist_id === state.selectedId;
-
-      const soundText = a.soundalike_name
-        ? `<div class="card-soundalike">Fans also listen to: <b>${esc(a.soundalike_name)}</b> (${Math.round((a.soundalike_share || 0) * 100)}%)</div>`
-        : "";
-
-      const statusPill = a.is_emerging
-        ? '<span class="status-pill emerging">🌟 Emerging Act</span>'
-        : a.artist_status === "established"
-        ? '<span class="status-pill established">👑 Benchmark</span>'
-        : '<span class="status-pill candidate">Candidate</span>';
-
-      return `
-      <div class="artist-card ${isSelected ? "selected" : ""}" data-id="${a.artist_id}">
-        <div>
-          <div class="card-top-row">
-            <span class="card-artist-name">${esc(a.name)}</span>
-            ${statusPill}
-          </div>
-          <div class="card-genre-row">
-            ${unk(a.top_genres)} · ${unk(a.country)}
-          </div>
-
-          <div class="card-metrics-grid">
-            <div class="card-metric-cell">
-              <span class="card-metric-label">Mar '26</span>
-              <span class="card-metric-val">${f1(a.baseline)}</span>
-            </div>
-            <div class="card-metric-cell">
-              <span class="card-metric-label">Aug '26</span>
-              <span class="card-metric-val">${f1(a.recent)}</span>
-            </div>
-            <div class="card-metric-cell">
-              <span class="card-metric-label">6M Growth</span>
-              <span class="card-metric-val growth-highlight">${pct(a.growth)}</span>
-            </div>
-          </div>
-
-          <div style="margin: 12px 0 6px 0;">
-            <span style="font-size:11px; color:var(--text-tertiary); display:block; margin-bottom:4px;">Monthly Trajectory</span>
-            ${sparkSvg}
-          </div>
-
-          ${soundText}
-        </div>
-
-        <div class="card-actions-row">
-          <button type="button" class="btn-card-shortlist" data-card-add="${a.artist_id}">
-            + Add to Shortlist
-          </button>
-        </div>
-      </div>
-    `;
-    })
-    .join("");
-
-  drawPager(total, totalPages, start);
-}
-
-// ---- Clean Table View ----
-function drawTable() {
-  const total = state.rows.length;
-  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
-  state.page = Math.min(state.page, totalPages - 1);
-
-  $("table").tHead.innerHTML =
-    "<tr>" +
-    COLS.map(([k, label, isNum]) => `<th class="${isNum ? "num" : ""}">${label}</th>`).join("") +
-    '<th style="text-align:right;">Action</th></tr>';
-
-  const start = state.page * PAGE_SIZE;
-  const slice = state.rows.slice(start, start + PAGE_SIZE);
-
-  $("table").tBodies[0].innerHTML = slice
-    .map((a) => {
-      const sparkSvg = generateSparklineSvg(getSparklineValues(a), 80, 20);
-      const isSelected = a.artist_id === state.selectedId;
-      const soundText = a.soundalike_name
-        ? `${esc(a.soundalike_name)} (${Math.round((a.soundalike_share || 0) * 100)}%)`
-        : "—";
-
-      const statusTag = a.is_emerging
-        ? '<span class="status-pill emerging">🌟 Emerging</span>'
-        : a.artist_status === "established"
-        ? '<span class="status-pill established">👑 Benchmark</span>'
-        : '<span class="status-pill candidate">Candidate</span>';
-
-      return `
-      <tr data-id="${a.artist_id}" class="${isSelected ? "selected-row" : ""}">
-        <td style="font-weight:700; color:var(--text-primary);">${esc(a.name)}</td>
-        <td>${statusTag}</td>
-        <td>${unk(a.country)}</td>
-        <td>${unk(a.top_genres)}</td>
-        <td>${sparkSvg}</td>
-        <td class="num">${f1(a.baseline)}</td>
-        <td class="num">${f1(a.recent)}</td>
-        <td class="num" style="color:var(--accent-primary); font-weight:700;">${pct(a.growth)}</td>
-        <td style="color:var(--text-secondary);">${soundText}</td>
-        <td style="text-align:right;">
-          <button type="button" class="btn-card-shortlist" data-card-add="${a.artist_id}" style="width:auto; padding:5px 12px;">+ Add</button>
-        </td>
-      </tr>
-    `;
-    })
-    .join("");
-
-  drawPager(total, totalPages, start);
-}
-
-function drawPager(total, totalPages, start) {
-  $("pager").innerHTML = `
-    <button type="button" class="btn-ghost" data-page="-1" ${state.page === 0 ? "disabled" : ""} style="padding:5px 12px; font-size:12px;">Previous</button>
-    <span>Page <b>${state.page + 1}</b> of <b>${totalPages}</b> (${start + 1}–${Math.min(start + PAGE_SIZE, total)} of ${total})</span>
-    <button type="button" class="btn-ghost" data-page="1" ${state.page >= totalPages - 1 ? "disabled" : ""} style="padding:5px 12px; font-size:12px;">Next</button>
-  `;
-}
-
-// ---- Artist Spotlight Selection ----
-function selectArtist(artistId) {
-  if (!artistId) return;
-  state.selectedId = artistId;
-  highlightSelected(artistId);
-  if (state.stage === "dashboard") {
-    loadSpotlight(artistId);
-  }
-
-  // Update floating chart inspector
-  const artist = state.rows.find((r) => r.artist_id === artistId);
-  if (artist && $("chart-inspector")) {
-    $("chart-inspector").style.display = "flex";
-    $("ins-name").textContent = artist.name;
-    const statusText = artist.is_emerging
-      ? "🌟 Emerging"
-      : artist.artist_status === "established"
-      ? "👑 Benchmark"
-      : "Candidate";
-    $("ins-meta").textContent = `${statusText} · ${unk(artist.top_genres)} · ${unk(artist.country)} · Recent: ${Math.round(artist.recent)}/mo · Growth: +${Math.round((artist.growth || 0) * 100)}%`;
-    $("btn-ins-add").dataset.cardAdd = artist.artist_id;
-  }
-}
-
-function highlightSelected(artistId) {
-  document.querySelectorAll(".artist-card").forEach((c) => {
-    c.classList.toggle("selected", +c.dataset.id === artistId);
-  });
-  document.querySelectorAll("#table tbody tr").forEach((tr) => {
-    tr.classList.toggle("selected-row", +tr.dataset.id === artistId);
-  });
-  if (mainChart) {
-    drawMainChart();
-  }
-}
-
-async function loadSpotlight(artistId) {
-  $("detail-empty").hidden = true;
-  $("detail-body").hidden = false;
-
-  $("d-name").textContent = "Loading…";
-  $("d-meta").innerHTML = "";
-  $("d-narrative").innerHTML = "Analyzing telemetry…";
-  $("d-badge").innerHTML = "";
-
-  try {
-    const [artist, trendData, fansData, tracksData] = await Promise.all([
-      getArtist(artistId),
-      getTrend(artistId),
-      getFans(artistId, 5),
-      getTracks(artistId, 5),
+    const wantNear = state.kind === "rising";
+    const insP = getInsights(params()).catch(() => null);
+    const [em, nr] = await Promise.all([
+      getShortlist(params({ scope: "emerging", limit: state.seed ? 60 : 300 })),
+      wantNear ? getShortlist(params({ scope: "all", status: "near", limit: 60, preset: "" })) : Promise.resolve({ artists: [], total: 0 }),
     ]);
+    if (my !== state.seq) return; // a newer request replaced this one
+    state.countries = em.countries; state.rows = em.artists; state.total = em.total; state.near = nr.artists; state.th = em.thresholds; state.ins = await insP;
+    state.shown = 12;
+    render();
+  } catch (e) {
+    console.error(e);
+    $("result-line").innerHTML = `We couldn’t load artists. Is the server running? <button class="link-btn" id="retry">Try again</button>`;
+  }
+}
 
-    detailArtist = artist;
+// ---------- render: find ----------
+function why(a) {
+  if (state.seed && a.seed_share != null) return `${n0(a.seed_share * 100)}% of their listeners also play ${esc(state.seed.name)}.`;
+  return a.soundalike_name ? `Their listeners overlap with ${esc(a.soundalike_name)}’s.` : "No close sound-alike among established acts yet.";
+}
+function nearReason(a) {
+  const gap = state.th.growth_cutoff - a.growth;
+  return `Growth of ${pct(a.growth)} is ${n0(gap * 100)} points short of the +${n0(state.th.growth_cutoff * 100)}% bar.`;
+}
+// ---------- artist pictures: a coloured tile with initials now, the Spotify picture once it arrives ----------
+const HUES = [329, 357, 220, 55, 300, 20];
+function art(a, cls = "") {
+  let h = 0; for (const ch of a.name || "") h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  const hue = HUES[h % HUES.length], init = (a.name || "?").replace(/[^\p{L}\p{N} ]/gu, "").split(" ").filter(Boolean).slice(0, 2).map((w) => [...w][0]).join("").toUpperCase();
+  return `<div class="art ${cls}" data-mbid="${esc(a.artist_mbid || "")}" data-name="${esc(a.name || "")}" style="--h:${hue}" aria-hidden="true"><span>${esc(init)}</span></div>`;
+}
+const imgCache = new Map(); let imgBusy = 0; const imgQueue = [];
+function hydrateArt(root = document) {
+  root.querySelectorAll(".art[data-mbid]:not([data-done])").forEach((el) => {
+    const id = el.dataset.mbid; el.dataset.done = "1";
+    if (!id) return;
+    if (imgCache.has(id)) return paintArt(el, imgCache.get(id));
+    imgQueue.push([el, id]); pumpImg();
+  });
+}
+function paintArt(el, url) {
+  if (!url) return;
+  const im = new Image(); im.alt = ""; im.referrerPolicy = "no-referrer";
+  im.onload = () => { el.append(im); el.classList.add("has-img"); }; im.src = url;
+}
+function pumpImg() { // 3 at a time, so the server can keep to MusicBrainz's one-request-a-second limit
+  while (imgBusy < 3 && imgQueue.length) {
+    const [el, id] = imgQueue.shift(); imgBusy++;
+    (imgCache.has(id) ? Promise.resolve(imgCache.get(id)) : fetch(`/api/img/${id}?name=${encodeURIComponent(el.dataset.name || "")}`).then((r) => (r.ok ? r.json() : { url: null })).then((d) => d.url).catch(() => null))
+      .then((url) => { imgCache.set(id, url); paintArt(el, url); }).finally(() => { imgBusy--; pumpImg(); });
+  }
+}
 
-    $("d-name").textContent = artist.name;
-    $("d-avatar").textContent = (artist.name || "A").slice(0, 1).toUpperCase();
+function card(a, i, near) {
+  const v = [3, 4, 5, 6, 7, 8].map((m) => a[`listeners_2026_0${m}`] ?? 0);
+  const added = inTray(a.artist_id);
+  return `<article class="card ${near ? "is-near" : ""}" data-conf="${near ? "near" : a.confidence || "early"}" data-id="${a.artist_id}">
+    ${art(a, "card-art")}
+    <div class="card-top">
+      <div class="card-id">${near ? "" : `<span class="rank">#${i + 1}</span>`}<h3>${esc(a.name)}</h3><p class="meta">${esc(meta(a))}</p></div>
+      ${near ? "" : confPill(a.confidence)}
+    </div>
+    <div class="rise">
+      <div class="rise-nums"><b>${n0(a.baseline)}</b><span class="arrow" aria-hidden="true">→</span><span class="sr">to</span><b>${n0(a.recent)}</b>
+        <small>listeners a month · <span class="up">${pct(a.growth)}</span></small></div>
+      ${sparkline(v)}
+    </div>
+    <p class="${near ? "near-why" : "why"}">${near ? nearReason(a) : why(a)}</p>
+    <div class="card-actions">
+      <button type="button" class="btn btn-ghost" data-act="open">See the evidence</button>
+      <a class="btn btn-ghost btn-listen" href="${spotify(a)}" target="_blank" rel="noopener noreferrer" aria-label="Listen to ${esc(a.name)} on Spotify (opens a new tab)">▶ Listen</a>
+      <button type="button" class="btn btn-ghost btn-add" data-act="add" aria-pressed="${added}">${added ? "✓ Added" : "+ Add"}</button>
+    </div>
+  </article>`;
+}
 
-    const relDate = artist.first_release_date ? artist.first_release_date.slice(0, 10) : "Unknown";
-    $("d-meta").textContent = `${unk(artist.artist_type)} · ${unk(artist.country)} · Debuted: ${relDate}`;
+function render() {
+  const { rows, total, th } = state;
+  const shown = rows.slice(0, state.shown);
+  $("cards").innerHTML = shown.map((a, i) => card(a, i, false)).join("");
+  $("more").hidden = state.shown >= rows.length;
+  $("more").textContent = `Show ${Math.max(0, Math.min(12, rows.length - state.shown))} more`;
+  $("empty").hidden = rows.length > 0;
+  if (!rows.length) renderEmpty();
+  $("result-line").textContent = rows.length
+    ? `${n0(total)} ${total === 1 ? "artist matches" : "artists match"}${total > rows.length ? ` · showing the top ${rows.length}` : ""} · ${state.seed ? `closest to ${state.seed.name} first` : "fastest growth first"}`
+    : "No artists match all of this together";
+  renderCountries(); renderChips(); renderNear(); renderHow(); renderInsights(); renderBars(); renderMore(); renderView();
+  renderCover(); hydrateArt();
+}
 
-    // Status Badge
-    if (artist.is_emerging) {
-      $("d-badge").innerHTML = '<span class="status-pill emerging">🌟 Verified Emerging Act (90th Pct Growth)</span>';
-    } else if (artist.artist_status === "established") {
-      $("d-badge").innerHTML = '<span class="status-pill established">👑 Mainstream Benchmark Act</span>';
-    } else {
-      $("d-badge").innerHTML = '<span class="status-pill candidate">Developing Talent Candidate</span>';
+// the playlist-cover collage at the top: the four fastest-rising artists in the current list
+function renderCover() {
+  const top = state.rows.slice(0, 4);
+  $("mix-cover").hidden = top.length < 4;
+  if (top.length < 4) return;
+  $("mix-tiles").innerHTML = top.map((a) => art(a)).join("");
+  $("mix-names").textContent = top.map((a) => a.name).join(" · ");
+}
+$("mix-open").addEventListener("click", () => $("open-pl").click());
+
+function renderCountries() {
+  const list = [...state.countries];
+  if (state.country && !list.some((c) => c.country === state.country)) list.push({ country: state.country, n: 0 });
+  $("country").innerHTML = `<option value="">Any country</option>` + list.map((c) => `<option value="${esc(c.country)}">${esc(country(c.country))} (${c.n})</option>`).join("");
+  $("country").value = state.country;
+}
+
+function renderEmpty() {
+  const btns = [];
+  if (state.seed) btns.push(`<button class="btn btn-ghost" data-fix="seed">Remove “sounds like ${esc(state.seed.name)}”</button>`);
+  if (state.country) btns.push(`<button class="btn btn-ghost" data-fix="country">Show every country</button>`);
+  if (state.genre) btns.push(`<button class="btn btn-ghost" data-fix="genre">Show every genre</button>`);
+  if (state.checks.size) btns.push(`<button class="btn btn-ghost" data-fix="checks">Drop the evidence checks</button>`);
+  if (state.kind !== "rising") btns.push(`<button class="btn btn-ghost" data-fix="kind">Switch to all emerging</button>`);
+  if (JSON.stringify(state.s) !== JSON.stringify(DEFAULTS)) btns.push(`<button class="btn btn-ghost" data-fix="sliders">Reset the “emerging” settings</button>`);
+  const head = state.seed ? `No emerging artist shares listeners with ${esc(state.seed.name)}`
+    : state.kind === "new" ? "No brand-new artist clears the bar right now" : "Nothing fits every choice at once";
+  $("empty").innerHTML = `<h3>${head}</h3>
+    <p>The bar for “emerging” is strict on purpose, so some combinations come up empty. Loosen one choice:</p>${btns.join("")}`;
+}
+
+function renderChips() {
+  const chips = [];
+  if (state.seed) chips.push(["seed", `Sounds like ${state.seed.name}`]);
+  if (state.country) chips.push(["country", `From ${country(state.country)}`]);
+  if (state.genre) chips.push(["genre", `Plays ${state.genre}`]);
+  if (state.checks.size) chips.push(["checks", `Passes ${state.checks.size} evidence ${state.checks.size === 1 ? "check" : "checks"}`]);
+  if (JSON.stringify(state.s) !== JSON.stringify(DEFAULTS)) chips.push(["sliders", "Custom “emerging” settings"]);
+  $("active-chips").innerHTML = chips.map(([k, t]) => `<span class="chip">${esc(t)}<button type="button" data-fix="${k}" aria-label="Remove: ${esc(t)}">×</button></span>`).join("");
+}
+
+function renderNear() {
+  const near = state.near.slice(0, 6);
+  $("near-wrap").hidden = !near.length;
+  if (!near.length) return;
+  $("near-sub").textContent = `Small enough and new enough, but growth fell just short. These are the closest misses, useful for judging whether the bar is in the right place.`;
+  $("near").innerHTML = near.map((a, i) => card(a, i, true)).join("");
+}
+
+function renderHow() {
+  const th = state.th, s = state.s, sm = state.summary;
+  if (!th || !sm) return;
+  $("how-def").textContent = `An artist counts as emerging when they debuted in ${s.year} or later, had at least ${s.base} listeners a month in March to May, now have fewer than ${n0(th.recent_cutoff)} listeners a month, and grew by at least +${n0(th.growth_cutoff * 100)}% since spring. The two cutoffs come from ranking the ${n0(th.n_scored)} artists we scored.`;
+}
+
+// ---------- insights, bars, map ----------
+function renderInsights() {
+  const ins = state.ins, box = $("insights");
+  box.hidden = !ins || !ins.cards.length;
+  if (box.hidden) return;
+  $("ins-cards").innerHTML = ins.cards.map((c, i) => {
+    const big = c.action?.type === "country" ? country(c.big) : c.big;
+    const label = c.action?.type === "kind" ? "Show only brand new" : "Show them";
+    return `<article class="ins"><p class="kicker">${esc(c.kicker)}</p><p class="big">${esc(big)}</p><p>${esc(c.text)}</p>${c.items ? `<ul class="ins-list">${c.items.map((x) => `<li><span>${esc(x.label)}</span><b>${x.pct == null ? "–" : x.pct + "%"}</b></li>`).join("")}</ul>` : ""}${c.action ? `<button type="button" class="link-btn" data-ins="${i}">${label}</button>` : ""}</article>`;
+  }).join("");
+}
+function barList(items, key, selected, label) {
+  const list = [...items];
+  if (selected && !list.some((x) => x[key] === selected)) list.push({ [key]: selected, n: 0 });
+  const max = Math.max(...list.map((x) => x.n), 1);
+  return list.map((x) => `<button type="button" class="bar" data-bar="${key}" data-v="${esc(x[key])}" aria-pressed="${x[key] === selected}" style="--w:${(x.n / max) * 100}%"><b>${esc(label(x[key]))}</b><span>${n0(x.n)}</span></button>`).join("");
+}
+function renderBars() {
+  const ins = state.ins, box = $("bars-wrap");
+  box.hidden = !ins;
+  if (!ins) return;
+  $("bars-country").innerHTML = barList(ins.countries, "country", state.country, (c) => (c === "Unknown" ? "Not listed" : country(c)));
+  $("bars-genre").innerHTML = barList(ins.genres, "genre", state.genre, (g) => g);
+  const t = ins.untagged_genre, n = ins.n_scope;
+  $("genre-note").textContent = n ? `${n0(t)} of ${n0(n)} artists (${Math.round((t / n) * 100)}%) have no genre tag, so these bars undercount.` : "";
+  $("country-note").textContent = "“Not listed” means MusicBrainz has no country for the artist.";
+}
+function renderView() {
+  const map = state.view === "map" && state.rows.length > 0;
+  $("map-view").hidden = !map; $("cards").hidden = map; $("more").hidden = map || state.shown >= state.rows.length;
+  document.querySelectorAll(".vt").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.view === state.view)));
+  if (!map) return;
+  $("sound-map").innerHTML = soundMap(state.rows) || "";
+  $("map2-cap").textContent = `Each cluster is an established artist; each dot is an emerging artist whose listeners also play them. Click a dot to see the evidence. Showing the top 8 clusters of the ${n0(state.rows.length)} artists loaded.`;
+}
+document.querySelectorAll(".vt").forEach((b) => b.addEventListener("click", () => { state.view = b.dataset.view; renderView(); }));
+$("sound-map").addEventListener("click", (e) => {
+  const h = e.target.closest(".smh"); if (h) return openCluster(h.dataset.cluster);
+  const g = e.target.closest(".sm"); if (g) openArtist(+g.dataset.id, g);
+});
+$("sound-map").addEventListener("keydown", (e) => {
+  if (e.key !== "Enter" && e.key !== " ") return;
+  const h = e.target.closest(".smh"), g = e.target.closest(".sm");
+  if (h) { e.preventDefault(); openCluster(h.dataset.cluster); } else if (g) { e.preventDefault(); openArtist(+g.dataset.id, g); }
+});
+
+// ---------- one sound-alike group, in a pop-up ----------
+let clRows = [];
+function openCluster(name) {
+  // every loaded artist whose listeners overlap with this established act, fastest growth first
+  clRows = state.rows.filter((r) => (r.soundalike_name || "No close match") === name).sort((a, b) => b.growth - a.growth);
+  if (!clRows.length) return;
+  const g = clRows.map((r) => r.growth).sort((x, y) => x - y), med = g[Math.floor(g.length / 2)];
+  const by = (c) => clRows.filter((r) => (r.confidence || "early") === c).length;
+  const cc = {}; clRows.forEach((r) => { if (r.country) cc[r.country] = (cc[r.country] || 0) + 1; });
+  const top = Object.entries(cc).sort((x, y) => y[1] - x[1]).slice(0, 3).map(([k, v]) => `${country(k)} (${v})`).join(", ");
+  $("cl-title").textContent = name === "No close match" ? "Artists with no close match" : `Artists whose fans also play ${name}`;
+  $("cl-body").innerHTML = `<p class="pl-sum">${n0(clRows.length)} emerging ${clRows.length === 1 ? "artist" : "artists"} in this group · median growth ${pct(med)} · ${by("strong")} strong, ${by("promising")} promising, ${by("early")} early${top ? ` · mostly from ${esc(top)}` : ""}. Click <i>See evidence</i> to open an artist, or add the whole group to your shortlist.</p>` +
+    clRows.map((a, i) => `<div class="pl-row cl-row"><span class="n">${i + 1}</span><div><p><b>${esc(a.name)}</b> ${confPill(a.confidence)}</p><p class="meta">${esc(meta(a))} · ${n0(a.baseline)} → ${n0(a.recent)} listeners a month · ${pct(a.growth)}</p></div><div class="cl-act"><button type="button" class="link-btn" data-clopen="${a.artist_id}">See evidence</button><a class="btn btn-ghost" href="${spotify(a)}" target="_blank" rel="noopener noreferrer" aria-label="Listen to ${esc(a.name)} on Spotify (opens a new tab)">▶ Listen</a></div></div>`).join("");
+  $("cl").showModal();
+}
+$("cl-close").addEventListener("click", () => $("cl").close());
+$("cl").addEventListener("click", (e) => {
+  if (e.target === $("cl")) return $("cl").close();
+  const o = e.target.closest("[data-clopen]");
+  if (o) { $("cl").close(); openArtist(+o.dataset.clopen, null); } // close first: the evidence drawer would sit behind a modal
+});
+$("cl-add").addEventListener("click", () => { clRows.filter((a) => !inTray(a.artist_id)).forEach(toggleTray); $("cl").close(); toast(`${clRows.length} artists are in your shortlist`); });
+$("bars-wrap").addEventListener("click", (e) => {
+  const b = e.target.closest(".bar"); if (!b) return;
+  const on = b.getAttribute("aria-pressed") === "true", k = b.dataset.bar;
+  if (k === "country") { state.country = on ? "" : b.dataset.v; $("country").value = state.country; } else state.genre = on ? "" : b.dataset.v;
+  load(); showView("find"); toast(on ? "Filter cleared." : "Filter applied. Showing the matching artists.");
+});
+$("ins-cards").addEventListener("click", (e) => {
+  const i = e.target.dataset.ins; if (i === undefined) return;
+  const a = state.ins.cards[+i].action;
+  if (a.type === "country") { state.country = a.value; $("country").value = a.value; }
+  if (a.type === "genre") state.genre = a.value;
+  if (a.type === "kind") { state.kind = "new"; document.querySelector('input[name="kind"][value="new"]').checked = true; $("kind-hint").textContent = KIND_HINT.new; }
+  load(); showView("find"); toast("Filter applied. Showing the matching artists.");
+});
+
+// ---------- more ways to look (gateways, superfans, breakouts, debut years) ----------
+let moreTab = "gateways";
+function renderMore() {
+  const ins = state.ins, box = $("more-wrap");
+  box.hidden = !ins || !ins.gateways;
+  if (box.hidden) return;
+  document.querySelectorAll(".tabs button").forEach((b) => { const on = b.dataset.tab === moreTab; b.setAttribute("aria-selected", String(on)); b.tabIndex = on ? 0 : -1; });
+  const pane = $("more-pane");
+  pane.setAttribute("aria-labelledby", `tab-${moreTab}`);
+  if (moreTab === "gateways") {
+    pane.innerHTML = `<p class="sub">These are well-known artists. Each one is a good place to look, because many fans of emerging artists also listen to them. Press <i>Show artists like this</i> to jump to Find artists with that name filled into “Sounds like”.</p><div class="rowlist">${ins.gateways.map((g) =>
+      `<div class="rowitem"><span><b>${esc(g.name)}</b><br><small>${n0(g.share * 100)}% of the listeners of these emerging artists also play ${esc(g.name)} · median growth ${pct(g.growth)}</small></span><b>${n0(g.n)} emerging artists</b><button type="button" class="link-btn" data-gw="${g.artist_id}" data-name="${esc(g.name)}">Show artists like this</button></div>`).join("")}</div>`;
+  } else if (moreTab === "superfans") {
+    pane.innerHTML = `<p class="sub">Small audiences that replay an artist far more than average. A devoted core is how cult followings start.</p><div class="rowlist">${ins.superfans.map((a) =>
+      `<div class="rowitem"><span><b>${esc(a.name)}</b><br><small>${n0(a.recent)} listeners a month</small></span><b>${a.plays.toFixed(1)} plays each</b><button type="button" class="link-btn" data-open="${a.artist_id}">See the evidence</button></div>`).join("")}</div>`;
+  } else if (moreTab === "breakouts") {
+    const max = Math.max(...ins.breakouts.map((b) => b.n), 1);
+    pane.innerHTML = `<p class="sub">The month each artist had its biggest one-month jump. A tall bar means many artists took off then.</p><div class="cols">${ins.breakouts.map((b) =>
+      `<div class="col"><b>${n0(b.n)}</b><div class="colbar" style="--h:${(b.n / max) * 100}"></div><span class="m">${b.month}</span><span class="nm">${b.top.map((a) => `<button type="button" data-open="${a.artist_id}">${esc(a.name)}</button>`).join("")}</span></div>`).join("")}</div>`;
+  } else {
+    const max = Math.max(...ins.cohorts.map((c) => c.growth), 0.01);
+    pane.innerHTML = `<p class="sub">Median growth by the year an artist debuted. Newer artists start from nothing, so their percentages run higher. Compare that with how many listeners they actually add.</p><div class="cols">${ins.cohorts.map((c) =>
+      `<div class="col"><b>${pct(c.growth)}</b><div class="colbar t" style="--h:${(c.growth / max) * 100}"></div><span class="m">Debuted ${c.year}</span><small class="meta">${n0(c.n)} artists · median ${n0(c.recent)} listeners</small></div>`).join("")}</div>`;
+  }
+}
+document.querySelector(".tabs").addEventListener("click", (e) => { const t = e.target.closest("[data-tab]"); if (t) { moreTab = t.dataset.tab; renderMore(); } });
+document.querySelector(".tabs").addEventListener("keydown", (e) => {
+  if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+  const tabs = [...document.querySelectorAll(".tabs button")], i = tabs.findIndex((b) => b.dataset.tab === moreTab);
+  moreTab = tabs[(i + (e.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length].dataset.tab; renderMore(); $(`tab-${moreTab}`).focus();
+});
+$("more-pane").addEventListener("click", (e) => {
+  const gw = e.target.closest("[data-gw]"), op = e.target.closest("[data-open]");
+  if (gw) { pickSeed({ artist_id: +gw.dataset.gw, name: gw.dataset.name }); showView("find", false); $("seed").scrollIntoView({ behavior: "smooth", block: "center" }); }
+  if (op) openArtist(+op.dataset.open, op);
+});
+
+// ---------- balanced 10-artist mix ----------
+function buildMix(rows) {
+  const rank = { strong: 3, promising: 2, early: 1 };
+  const passed = (a) => ["chk_every_month", "chk_many_tracks", "chk_real_gain", "chk_fans_return"].filter((k) => a[k] === true).length;
+  const sorted = [...rows].sort((a, b) => (rank[b.confidence] - rank[a.confidence]) || (passed(b) - passed(a)) || (b.growth - a.growth));
+  const caps = (relax) => (relax === null ? { anchor: 99, country: 99, genre: 99 } : { anchor: relax ? 4 : 2, country: relax ? 6 : 3, genre: relax ? 6 : 3 }); // tight caps first, then looser, then fill
+  const pick = [], used = new Set();
+  for (const relax of [false, true, null]) {
+    const cap = caps(relax), cnt = { anchor: {}, country: {}, genre: {} };
+    pick.forEach((a) => { const k = [a.soundalike_name || "none", a.country || "?", (a.top_genres || "").split("; ")[0] || "?"]; cnt.anchor[k[0]] = (cnt.anchor[k[0]] || 0) + 1; cnt.country[k[1]] = (cnt.country[k[1]] || 0) + 1; cnt.genre[k[2]] = (cnt.genre[k[2]] || 0) + 1; });
+    for (const a of sorted) {
+      if (pick.length >= 10) break;
+      if (used.has(a.artist_id)) continue;
+      const an = a.soundalike_name || "none", co = a.country || "?", ge = (a.top_genres || "").split("; ")[0] || "?";
+      if ((cnt.anchor[an] || 0) >= cap.anchor) continue;
+      if (co !== "?" && (cnt.country[co] || 0) >= cap.country) continue;
+      if (ge !== "?" && (cnt.genre[ge] || 0) >= cap.genre) continue;
+      pick.push(a); used.add(a.artist_id);
+      cnt.anchor[an] = (cnt.anchor[an] || 0) + 1; cnt.country[co] = (cnt.country[co] || 0) + 1; cnt.genre[ge] = (cnt.genre[ge] || 0) + 1;
     }
-
-    // Editorial narrative
-    const pctG = Math.round((artist.growth || 0) * 100);
-    const soundMsg = artist.soundalike_name
-      ? `Their audience heavily overlaps with listeners of <b>${esc(artist.soundalike_name)}</b>.`
-      : "";
-
-    $("d-narrative").innerHTML = `
-      <b>${esc(artist.name)}</b> grew their listener base by <b>+${pctG}%</b> between March and August 2026, scaling from <b>${f1(artist.baseline)}</b> to <b>${f1(artist.recent)}</b> distinct monthly scrobblers. ${soundMsg}
-    `;
-
-    // 6-Month Trajectory Chart
-    trendChart = renderTrend($("trend"), trendData, trendChart);
-
-    // Fans Also Listen To
-    renderFans($("d-fans"), fansData);
-
-    // Top Songs
-    $("d-tracks").innerHTML =
-      tracksData.length === 0
-        ? '<div style="color:var(--text-secondary); font-size:12px;">No top recording data available.</div>'
-        : tracksData
-            .map(
-              (t, i) => `
-          <div class="top-track-row">
-            <span class="track-rank">${i + 1}</span>
-            <div class="track-title-cell">
-              <span class="track-name">${esc(t.recording_title)}</span>
-              <span class="track-growth-tag">+${Math.round((t.track_growth || 0) * 100)}% spike</span>
-            </div>
-          </div>
-        `
-            )
-            .join("");
-  } catch (err) {
-    console.error("Failed to load spotlight:", err);
-    $("d-name").textContent = "Unable to load artist profile";
   }
+  return pick;
 }
+let mix = [];
+$("open-pl").addEventListener("click", () => {
+  mix = buildMix(state.rows);
+  if (!mix.length) { toast("No artists to build a mix from. Loosen a filter first."); return; }
+  const anchors = new Set(mix.map((a) => a.soundalike_name).filter(Boolean)).size, countries = new Set(mix.map((a) => a.country).filter(Boolean)).size;
+  $("pl-body").innerHTML = `<p class="pl-sum">Picks the strongest evidence first, then spreads the list across sound-alike groups, countries and genres where it can. This mix covers ${anchors} sound-alike ${anchors === 1 ? "group" : "groups"} and ${countries} ${countries === 1 ? "country" : "countries"}, from your current filters.</p>` +
+    mix.map((a, i) => `<div class="pl-row"><span class="n">${i + 1}</span><div><p><b>${esc(a.name)}</b> ${confPill(a.confidence)}</p><p class="meta">${esc(meta(a))} · ${n0(a.baseline)} → ${n0(a.recent)} listeners a month${a.soundalike_name ? ` · like ${esc(a.soundalike_name)}` : ""}</p></div><a class="btn btn-ghost" href="${spotify(a)}" target="_blank" rel="noopener noreferrer" aria-label="Listen to ${esc(a.name)} on Spotify (opens a new tab)">▶ Listen</a></div>`).join("");
+  $("pl").showModal();
+});
+$("pl-close").addEventListener("click", () => $("pl").close());
+$("pl").addEventListener("click", (e) => { if (e.target === $("pl")) $("pl").close(); });
+$("pl-add").addEventListener("click", () => { mix.filter((a) => !inTray(a.artist_id)).forEach(toggleTray); $("pl").close(); toast(`${mix.length} artists are in your shortlist`); });
 
-// ---- Shortlist Tray Actions ----
-function addToTray(artist) {
-  if (!state.tray.some((x) => x.artist_id === artist.artist_id)) {
-    state.tray.push(artist);
-    saveTrayToStorage();
-    drawTray();
+// ---------- seed combobox ----------
+let seedItems = [], seedIdx = -1, seedTimer = 0;
+const seedBox = $("seed"), seedList = $("seed-list");
+function showSeeds(items) {
+  seedItems = items; seedIdx = -1;
+  seedList.innerHTML = items.length
+    ? items.map((a, i) => `<li role="option" id="seed-o${i}" data-i="${i}" aria-selected="false"><span>${esc(a.name)}</span><small>${esc(country(a.country))}</small></li>`).join("")
+    : `<li class="none" role="option" aria-disabled="true">No match. Try an established artist, like BTS.</li>`;
+  seedList.hidden = false; seedBox.setAttribute("aria-expanded", "true");
+}
+function hideSeeds() { seedList.hidden = true; seedBox.setAttribute("aria-expanded", "false"); seedBox.removeAttribute("aria-activedescendant"); }
+function pickSeed(a) {
+  state.seed = a; seedBox.value = a.name; $("seed-clear").hidden = false; hideSeeds();
+  $("seed-hint").textContent = `Ranked by how much more than chance their listeners also play ${a.name}.`;
+  load();
+}
+function clearSeed(reload = true) {
+  state.seed = null; seedBox.value = ""; $("seed-clear").hidden = true;
+  $("seed-hint").textContent = SEED_HINT;
+  if (reload) load();
+}
+seedBox.addEventListener("focus", () => { if (!state.seed && !seedBox.value) showSeeds(state.popularSeeds); });
+seedBox.addEventListener("input", () => {
+  if (state.seed && seedBox.value !== state.seed.name) { // user edited the text: drop the seed, keep what they typed
+    state.seed = null; $("seed-clear").hidden = true; $("seed-hint").textContent = SEED_HINT; load();
   }
-}
+  clearTimeout(seedTimer);
+  seedTimer = setTimeout(async () => {
+    try { showSeeds(await searchSeeds(seedBox.value.trim(), 8)); } catch { hideSeeds(); }
+  }, 150);
+});
+seedBox.addEventListener("keydown", (e) => {
+  if (seedList.hidden && e.key === "ArrowDown") { showSeeds(state.popularSeeds); return; }
+  if (seedList.hidden) return;
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    if (!seedItems.length) return;
+    seedIdx = (seedIdx + (e.key === "ArrowDown" ? 1 : -1) + seedItems.length) % seedItems.length;
+    [...seedList.children].forEach((li, i) => li.setAttribute("aria-selected", String(i === seedIdx)));
+    seedBox.setAttribute("aria-activedescendant", `seed-o${seedIdx}`);
+  } else if (e.key === "Enter" && seedIdx >= 0) { e.preventDefault(); pickSeed(seedItems[seedIdx]); }
+  else if (e.key === "Escape") hideSeeds();
+});
+seedList.addEventListener("mousedown", (e) => { // mousedown so it fires before the input blurs
+  const li = e.target.closest("li[data-i]"); if (li) { e.preventDefault(); pickSeed(seedItems[+li.dataset.i]); }
+});
+seedBox.addEventListener("blur", () => setTimeout(hideSeeds, 120));
+$("seed-clear").addEventListener("click", () => { clearSeed(true); seedBox.focus(); });
 
-function removeFromTray(artistId) {
-  state.tray = state.tray.filter((x) => x.artist_id !== artistId);
-  saveTrayToStorage();
-  drawTray();
-}
+// ---------- finder controls ----------
+const KIND_HINT = {
+  rising: "Every artist that clears the bar, fastest growth first.",
+  new: "Little or no audience in spring, then appeared.",
+};
+document.querySelectorAll('input[name="kind"]').forEach((r) => r.addEventListener("change", () => {
+  state.kind = r.value; $("kind-hint").textContent = KIND_HINT[r.value]; load();
+}));
+document.querySelectorAll('input[name="chk"]').forEach((i) => i.addEventListener("change", () => { i.checked ? state.checks.add(i.value) : state.checks.delete(i.value); load(); }));
+$("country").addEventListener("change", (e) => { state.country = e.target.value; load(); });
+function resetSliders() { state.s = { ...DEFAULTS }; try { localStorage.removeItem(TUNE); } catch { /* private mode */ } }
+// the "Tune & chart" tab saves its sliders; pick them up when they change
+window.addEventListener("storage", (e) => { if (e.key === TUNE) { state.s = loadTuning(); load(); } });
 
-function clearTray() {
-  state.tray = [];
-  saveTrayToStorage();
-  drawTray();
-}
-
-function drawTray() {
-  const count = state.tray.length;
-  $("tray-count").textContent = `${count} act${count === 1 ? "" : "s"} shortlisted`;
-  $("export").disabled = count === 0;
-
-  if (count === 0) {
-    $("tray-body").innerHTML = '<span style="color:var(--text-tertiary); font-size:12px;">No acts shortlisted yet. Click "+ Add" on any artist card.</span>';
-    return;
-  }
-
-  $("tray-body").innerHTML = state.tray
-    .map(
-      (a) => `
-      <div class="tray-chip">
-        <span>${esc(a.name)}</span>
-        <button type="button" class="tray-chip-remove" data-remove="${a.artist_id}">×</button>
-      </div>
-    `
-    )
-    .join("");
-}
-
-function exportCsv() {
-  if (state.tray.length === 0) return;
-  const headers = ["Artist ID", "Name", "Country", "Genres", "Baseline (Mar '26)", "Recent (Aug '26)", "Growth %", "Overlap Benchmark"];
-  const rows = state.tray.map((a) => [
-    a.artist_id,
-    `"${(a.name || "").replace(/"/g, '""')}"`,
-    `"${a.country || "Unknown"}"`,
-    `"${(a.top_genres || "").replace(/"/g, '""')}"`,
-    f1(a.baseline),
-    f1(a.recent),
-    pct(a.growth),
-    `"${(a.soundalike_name || "").replace(/"/g, '""')}"`,
-  ]);
-
-  const csv = [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");
-  const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.setAttribute("href", url);
-  link.setAttribute("download", `echoai_shortlist_${new Date().toISOString().slice(0, 10)}.csv`);
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
-}
-
-// ---- Global Event Delegations ----
+// delegated clicks: chips, empty-state fixes, retry, show more
 document.addEventListener("click", (e) => {
-  const t = e.target;
+  const fix = e.target.closest("[data-fix]");
+  if (fix) {
+    const k = fix.dataset.fix;
+    if (k === "seed") clearSeed(false);
+    if (k === "country") { state.country = ""; $("country").value = ""; }
+    if (k === "genre") state.genre = "";
+    if (k === "checks") { state.checks.clear(); document.querySelectorAll('input[name="chk"]').forEach((i) => (i.checked = false)); }
+    if (k === "kind") { state.kind = "rising"; document.querySelector('input[name="kind"][value="rising"]').checked = true; $("kind-hint").textContent = KIND_HINT.rising; }
+    if (k === "sliders") resetSliders();
+    load(); return;
+  }
+  if (e.target.id === "retry") { load(); return; }
+});
+$("more").addEventListener("click", () => { state.shown += 12; render(); });
 
-  // Curator Portals Click (Stage 1 -> Stage 2 Transition)
-  const portal = t.closest(".portal-card[data-mission]");
-  if (portal) {
-    const mission = portal.dataset.mission;
-    if (mission === "rockets") {
-      state.scope = "emerging";
-      state.filters.status = "emerging";
-      state.filters.sort_by = "growth_desc";
-      state.sliders.growth_pct = 0.90;
-      state.activeMission = "🚀 Breakout Rockets (Fastest Growth)";
-    } else if (mission === "emerging") {
-      state.scope = "emerging";
-      state.filters.status = "emerging";
-      state.filters.sort_by = "growth_desc";
-      state.activeMission = "🌟 The Official Emerging Shortlist";
-    } else if (mission === "global") {
-      state.scope = "all";
-      state.filters.status = "";
-      state.filters.country = "GB";
-      state.filters.sort_by = "growth_desc";
-      state.activeMission = "🌍 Global Underground (International)";
-    } else if (mission === "all") {
-      state.scope = "all";
-      state.filters.status = "";
-      state.filters.sort_by = "listeners_desc";
-      state.activeMission = "🌐 Catalog & Benchmark Explorer (All 58 Acts)";
-    }
+// cards (results + near misses)
+function onCardClick(e) {
+  const art = e.target.closest(".card"); if (!art) return;
+  const id = +art.dataset.id, a = [...state.rows, ...state.near].find((r) => r.artist_id === id);
+  if (!a) return;
+  const act = e.target.closest("[data-act]")?.dataset.act;
+  if (act === "add") toggleTray(a);
+  else openArtist(id, art.querySelector('[data-act="open"]'));
+}
+$("cards").addEventListener("click", onCardClick);
+$("near").addEventListener("click", onCardClick);
 
-    if ($("active-mission-pill")) {
-      $("active-mission-pill").textContent = `Curator Studio: ${state.activeMission}`;
-    }
+function refreshAddButtons() {
+  document.querySelectorAll(".card").forEach((c) => {
+    const b = c.querySelector('[data-act="add"]'), on = inTray(+c.dataset.id);
+    if (b) { b.setAttribute("aria-pressed", String(on)); b.textContent = on ? "✓ Added" : "+ Add"; }
+  });
+  if (state.detail) setDetailAdd();
+}
 
-    $("btn-scope-emerging").classList.toggle("active", state.scope === "emerging");
-    $("btn-scope-all").classList.toggle("active", state.scope === "all");
-    syncFilterInputs();
-    syncSliderInputs();
-    switchStage("dashboard");
-    loadList();
-    return;
+// ---------- verify: artist drawer ----------
+let lastFocus = null;
+function openLayer(el, from) {
+  lastFocus = from || document.activeElement;
+  $("scrim").hidden = false; el.hidden = false; document.body.style.overflow = "hidden"; el.focus();
+}
+function closeLayers() {
+  ["drawer", "tray"].forEach((id) => ($(id).hidden = true));
+  $("scrim").hidden = true; document.body.style.overflow = "";
+  state.selected = null; state.detail = null;
+  lastFocus?.focus?.();
+}
+$("scrim").addEventListener("click", closeLayers);
+$("d-close").addEventListener("click", closeLayers);
+$("t-close").addEventListener("click", closeLayers);
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    if ($("how").open) $("how").close(); else if (!$("drawer").hidden || !$("tray").hidden) closeLayers();
   }
-
-  // Enter Studio Button
-  if (t.closest("#btn-enter-studio") || t.closest(".btn-hero-primary")) {
-    switchStage("dashboard");
-    return;
-  }
-
-  // Return to Hub Button
-  if (t.closest("#btn-back-hub")) {
-    switchStage("launchpad");
-    return;
-  }
-
-  // Quick Preview Card click
-  const previewCard = t.closest(".preview-act-card[data-preview-artist]");
-  if (previewCard) {
-    const artistId = +previewCard.dataset.previewArtist;
-    switchStage("dashboard");
-    selectArtist(artistId);
-    return;
-  }
-
-  // Quick studio jump tabs
-  if (t.closest("#tab-jump-chart")) {
-    $("section-visualizer")?.scrollIntoView({ behavior: "smooth" });
-    return;
-  }
-  if (t.closest("#tab-jump-sliders")) {
-    const panel = $("tuning-content");
-    if (panel) panel.style.display = "grid";
-    $("tuning-panel")?.scrollIntoView({ behavior: "smooth" });
-    return;
-  }
-  if (t.closest("#tab-jump-results")) {
-    $("main-workspace")?.scrollIntoView({ behavior: "smooth" });
-    return;
-  }
-
-  // Tuning Panel Collapse/Expand
-  if (t.closest("#tuning-toggle-btn")) {
-    const content = $("tuning-content");
-    const icon = $("tuning-toggle-icon");
-    if (content) {
-      const isHidden = content.style.display === "none";
-      content.style.display = isHidden ? "grid" : "none";
-      if (icon) icon.textContent = isHidden ? "▼ Click to Collapse" : "▶ Click to Expand";
-    }
-    return;
-  }
-
-  // Interactive Chart Zoom Buttons
-  const zoomBtn = t.closest(".zoom-btn[data-zoom]");
-  if (zoomBtn) {
-    const mode = zoomBtn.dataset.zoom;
-    state.zoomMode = mode;
-    document.querySelectorAll(".zoom-btn").forEach((b) => b.classList.remove("active"));
-    zoomBtn.classList.add("active");
-    if (mainChart) {
-      setChartZoom(mainChart, mode);
-    }
-    return;
-  }
-
-  // Chart Inspector Spotlight action
-  if (t.closest("#btn-ins-spotlight")) {
-    $("spotlight-column")?.scrollIntoView({ behavior: "smooth" });
-    return;
-  }
-
-  // Catalog Scope Toggles (Emerging vs All)
-  if (t.closest("#btn-scope-emerging")) {
-    state.scope = "emerging";
-    state.filters.status = "emerging";
-    $("f-status").value = "emerging";
-    $("btn-scope-emerging").classList.add("active");
-    $("btn-scope-all").classList.remove("active");
-    $("scope-description").textContent = "Showing qualifying emerging acts meeting 90th percentile growth and audience criteria.";
-    state.page = 0;
-    loadList();
-    return;
-  }
-
-  if (t.closest("#btn-scope-all")) {
-    state.scope = "all";
-    state.filters.status = "";
-    $("f-status").value = "";
-    $("btn-scope-all").classList.add("active");
-    $("btn-scope-emerging").classList.remove("active");
-    $("scope-description").textContent = "Showing all 58 artists in catalog to benchmark emerging acts against established talent.";
-    state.page = 0;
-    loadList();
-    return;
-  }
-
-  // Working View switchers
-  if (t.closest("#btn-view-cards")) {
-    state.viewMode = "cards";
-    $("btn-view-cards").classList.add("active");
-    $("btn-view-table").classList.remove("active");
-    $("cards-view").hidden = false;
-    $("cards-view").style.display = "grid";
-    $("table-view").hidden = true;
-    $("table-view").style.display = "none";
-    drawCards();
-    return;
-  }
-  if (t.closest("#btn-view-table")) {
-    state.viewMode = "table";
-    $("btn-view-table").classList.add("active");
-    $("btn-view-cards").classList.remove("active");
-    $("cards-view").hidden = true;
-    $("cards-view").style.display = "none";
-    $("table-view").hidden = false;
-    $("table-view").style.display = "block";
-    drawTable();
-    return;
-  }
-
-  // Chart Mode Toggles
-  if (t.closest("#btn-chart-scatter")) {
-    state.chartMode = "scatter";
-    $("btn-chart-scatter").classList.add("active");
-    $("btn-chart-trajectories").classList.remove("active");
-    $("chart-heading").textContent = "Audience Scale vs. Growth Velocity Map";
-    $("chart-sub").textContent = "Visualizing artists along monthly listener scale (X) and 6-month growth velocity (Y). Click any dot to inspect.";
-    drawMainChart();
-    return;
-  }
-  if (t.closest("#btn-chart-trajectories")) {
-    state.chartMode = "trajectories";
-    $("btn-chart-trajectories").classList.add("active");
-    $("btn-chart-scatter").classList.remove("active");
-    $("chart-heading").textContent = "6-Month Growth Trajectory Comparison";
-    $("chart-sub").textContent = "Tracking monthly distinct listener growth from March to August 2026 across acts";
-    drawMainChart();
-    return;
-  }
-
-  // Data & Cleaning Modal
-  if (t.closest("#btn-open-cleaning") || t.closest("#btn-launch-cleaning")) {
-    $("modal-cleaning").style.display = "flex";
-    return;
-  }
-  if (t.closest("#btn-close-cleaning") || t.id === "modal-cleaning") {
-    $("modal-cleaning").style.display = "none";
-    return;
-  }
-
-  // Pager
-  if (t.dataset.page) {
-    state.page += +t.dataset.page;
-    if (state.viewMode === "cards") drawCards();
-    else drawTable();
-    return;
-  }
-
-  // Add from Card (Direct & Robust Event Target)
-  const cardAddBtn = t.closest("[data-card-add]");
-  if (cardAddBtn) {
-    const id = +cardAddBtn.dataset.cardAdd;
-    const artist = state.rows.find((r) => r.artist_id === id);
-    if (artist) {
-      addToTray(artist);
-      cardAddBtn.textContent = "✓ Added";
-      cardAddBtn.classList.add("added");
-      setTimeout(() => {
-        cardAddBtn.textContent = "+ Add to Shortlist";
-        cardAddBtn.classList.remove("added");
-      }, 1500);
-    }
-    return;
-  }
-
-  // Add from Spotlight
-  if (t.closest("#btn-add-detail")) {
-    if (detailArtist) {
-      addToTray(detailArtist);
-      const b = $("btn-add-detail");
-      b.textContent = "✓ Added to Shortlist";
-      setTimeout(() => {
-        b.textContent = "+ Add to Playlist Shortlist";
-      }, 1500);
-    }
-    return;
-  }
-
-  // Remove from Tray
-  const removeBtn = t.closest("[data-remove]");
-  if (removeBtn) {
-    removeFromTray(+removeBtn.dataset.remove);
-    return;
-  }
-
-  // Select Card
-  const card = t.closest(".artist-card");
-  if (card && !t.closest(".card-actions-row")) {
-    selectArtist(+card.dataset.id);
-    return;
-  }
-
-  // Select Table Row
-  const tr = t.closest("#table tbody tr");
-  if (tr && !t.closest("button")) {
-    selectArtist(+tr.dataset.id);
+  if (e.key === "Tab") { // keep focus inside the open drawer
+    const el = !$("drawer").hidden ? $("drawer") : !$("tray").hidden ? $("tray") : null; if (!el) return;
+    const f = [...el.querySelectorAll("button, a[href], input")].filter((x) => !x.disabled && x.offsetParent !== null);
+    if (!f.length) return;
+    const first = f[0], last = f[f.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
   }
 });
 
-// ---- Initialization ----
-async function init() {
-  // Theme initialization
-  const savedTheme = localStorage.getItem("echoai_curator_theme") || "theme-light";
-  document.documentElement.dataset.theme = savedTheme;
-  $("theme-selector").value = savedTheme;
-  $("theme-selector").addEventListener("change", (e) => {
-    const chosen = e.target.value;
-    document.documentElement.dataset.theme = chosen;
-    localStorage.setItem("echoai_curator_theme", chosen);
-    drawMainChart();
-    if (state.selectedId) loadSpotlight(state.selectedId);
-  });
-
-  loadTrayFromStorage();
-  drawTray();
-
-  const opt = await getOptions();
-
-  // Genre Dropdown
-  $("f-genre").innerHTML =
-    '<option value="">All Genres</option>' +
-    opt.genres.map((g) => `<option value="${esc(g)}">${esc(g)}</option>`).join("");
-
-  // Country Dropdown
-  $("f-country").innerHTML =
-    '<option value="">All Markets</option>' +
-    opt.countries.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join("");
-
-  syncFilterInputs();
-  syncSliderInputs();
-
-  // Filter change listeners
-  ["f-search", "f-status", "f-genre", "f-country", "f-tier", "f-sort"].forEach((id) => {
-    $(id).addEventListener("input", onFilterChange);
-    $(id).addEventListener("change", onFilterChange);
-  });
-
-  // Slider change listeners
-  if ($("slider-release-year")) {
-    $("slider-release-year").addEventListener("input", (e) => {
-      const yr = e.target.value;
-      state.sliders.min_release = `${yr}-01-01`;
-      $("val-release-year").textContent = `Debuted ≥ Jan 1, ${yr}`;
-      onFilterChange();
-    });
-  }
-
-  if ($("slider-growth-pct")) {
-    $("slider-growth-pct").addEventListener("input", (e) => {
-      const val = +e.target.value;
-      state.sliders.growth_pct = val / 100;
-      const note = val >= 95 ? " (Ultra-Breakout)" : val === 90 ? " (Strict Default)" : " (Broader Pool)";
-      $("val-growth-pct").textContent = `≥ ${val}th Pct${note}`;
-      if ($("kpi-growth-label")) $("kpi-growth-label").textContent = `Min Growth Rate (${val}th %)`;
-      onFilterChange();
-    });
-  }
-
-  if ($("slider-size-pct")) {
-    $("slider-size-pct").addEventListener("input", (e) => {
-      const val = +e.target.value;
-      state.sliders.size_pct = val / 100;
-      const note = val <= 75 ? " (Micro Only)" : val === 90 ? " (Default Ceiling)" : "";
-      $("val-size-pct").textContent = `≤ ${val}th Pct Size${note}`;
-      if ($("kpi-size-label")) $("kpi-size-label").textContent = `Audience Limit (${val}th %)`;
-      onFilterChange();
-    });
-  }
-
-  if ($("slider-baseline")) {
-    $("slider-baseline").addEventListener("input", (e) => {
-      const val = +e.target.value;
-      state.sliders.min_baseline = val;
-      $("val-baseline").textContent = `≥ ${val} Listeners`;
-      onFilterChange();
-    });
-  }
-
-  $("f-reset").addEventListener("click", () => {
-    state.scope = "emerging";
-    state.filters = {
-      search: "",
-      status: "",
-      genre: "",
-      country: "",
-      size_tier: "",
-      sort_by: "growth_desc",
-    };
-    state.sliders = {
-      min_release: "2023-01-01",
-      growth_pct: 0.90,
-      size_pct: 0.90,
-      min_baseline: 5,
-    };
-    $("btn-scope-emerging").classList.add("active");
-    $("btn-scope-all").classList.remove("active");
-    syncFilterInputs();
-    syncSliderInputs();
-    state.page = 0;
-    loadList();
-  });
-
-  $("export").addEventListener("click", exportCsv);
-  $("tray-clear").addEventListener("click", clearTray);
-
-  // Initial load: keep on launchpad stage by default, but populate list in background
-  await loadList();
+const CHECKS = [
+  ["chk_every_month", "Growth is sustained"],
+  ["chk_many_tracks", "Not a one-song wonder"],
+  ["chk_real_gain", "A meaningful gain"],
+  ["chk_fans_return", "Fans keep coming back"],
+];
+function checkText(key, ok, a, trend) {
+  const v = trend.slice(3).map((t) => n0(t.listeners)).join(", ");
+  const t = {
+    chk_every_month: [`Up in June, July and August (${v}) against ${n0(a.baseline)} a month before.`, `Not every recent month beat the earlier average, so the rise may come from one burst.`],
+    chk_many_tracks: [`Their biggest song is ${n0(a.track_dependency * 100)}% of recent listeners, so interest spreads across their music.`, `One song drives ${n0(a.track_dependency * 100)}% of recent listeners. That points to a single hit, not a catalog.`],
+    chk_real_gain: [`${a.recent - a.baseline >= 0 ? "+" : ""}${n0(a.recent - a.baseline)} listeners a month.`, `Only ${a.recent - a.baseline >= 0 ? "+" : ""}${n0(a.recent - a.baseline)} listeners a month. Small numbers can swing by chance.`],
+    chk_fans_return: [`Listeners play them about ${Number(a.stickiness).toFixed(1)} times each.`, `Listeners average ${Number(a.stickiness).toFixed(1)} plays each, so interest may be casual.`],
+  }[key];
+  return ok === null || ok === undefined ? "We have no song-level data for this artist." : ok ? t[0] : t[1];
 }
+const VERDICT = {
+  strong: ["Looks like genuine momentum.", "Every check we can run passes."],
+  promising: ["Promising, with one thing to check.", "Look at the flagged item below before you commit."],
+  early: ["Early signal. Verify before you commit.", "More than one check failed, so treat this as a lead, not a pick."],
+};
+async function openArtist(id, from) {
+  state.selected = id;
+  $("d-name").textContent = "Loading…"; $("d-meta").textContent = "";
+  $("d-body").innerHTML = `<div class="skeleton"></div><div class="skeleton"></div>`;
+  $("d-add").hidden = true;
+  openLayer($("drawer"), from);
+  try {
+    const [a, trend, fans, tracks] = await Promise.all([getArtist(id), getTrend(id), getFans(id, 5), getTracks(id, 3)]);
+    if (state.selected !== id) return;
+    state.detail = a;
+    $("d-name").textContent = a.name; $("d-meta").textContent = meta(a);
+    const [vh, vs] = VERDICT[a.confidence] || VERDICT.early;
+    const checks = CHECKS.map(([k, label]) => {
+      const ok = a[k], cls = ok === true ? "yes" : ok === false ? "no" : "na", mark = ok === true ? "✓" : ok === false ? "!" : "–";
+      return `<li class="check ${cls}"><i aria-hidden="true">${mark}</i><div><b>${label}<span class="sr">: ${ok === true ? "passed" : ok === false ? "check this" : "no data"}</span></b><span>${esc(checkText(k, ok, a, trend))}</span></div></li>`;
+    }).join("");
+    const fansHtml = fans.length
+      ? `<ul class="fans">${fans.map((f) => `<li class="fan"><span>${esc(f.name)}</span><span>${n0(f.share_of_fans * 100)}%</span><span class="bar"><i style="width:${Math.min(100, f.share_of_fans * 100)}%"></i></span></li>`).join("")}</ul>`
+      : `<p class="note">Not enough overlapping listeners to say yet.</p>`;
+    const t0 = tracks[0];
+    const trackHtml = t0
+      ? `<div class="track">Their most-played recording went from ${n0(t0.baseline)} to ${n0(t0.recent)} listeners a month. <a href="${esc(t0.url)}" target="_blank" rel="noopener">Open it on MusicBrainz ↗</a></div>`
+      : `<p class="note">No song-level data for this artist.</p>`;
+    $("d-body").innerHTML = `
+      <div class="verdict ${a.confidence}">${vh}<small>${vs}</small></div>
+      <p>From <b>${n0(a.baseline)}</b> to <b>${n0(a.recent)}</b> listeners a month since spring, <span class="up">${pct(a.growth)}</span>.</p>
+      <section class="sec"><h3>Can we trust this growth?</h3><p class="sub">Four rules of thumb, not statistical proof.</p><ul class="checks">${checks}</ul></section>
+      <section class="sec"><h3>Listeners each month</h3><p class="sub">Distinct listeners, March to August 2026.</p>${trendChart(trend)}</section>
+      <section class="sec"><h3>Who else their listeners play</h3><p class="sub">Share of this artist’s listeners who also play each established act.</p>${fansHtml}</section>
+      <section class="sec"><h3>What’s driving it</h3>${trackHtml}</section>
+      <section class="sec"><h3>Hear them</h3><p class="sub">Goes to their own page when we know it. Otherwise it searches by name, so results may include other artists with the same name.</p>
+        <div class="listen-row"><a class="btn btn-ghost" href="${spotify(a)}" target="_blank" rel="noopener noreferrer">Spotify ↗</a><a class="btn btn-ghost" href="${youtube(a)}" target="_blank" rel="noopener noreferrer">YouTube ↗</a>${a.artist_mbid ? `<a class="btn btn-ghost" href="https://musicbrainz.org/artist/${esc(a.artist_mbid)}" target="_blank" rel="noopener noreferrer">MusicBrainz ↗</a>` : ""}</div></section>
+      <p class="note">Counts are listeners in the ListenBrainz sample, not total streams.</p>`;
+    $("d-add").hidden = false; setDetailAdd();
+  } catch (e) {
+    console.error(e);
+    $("d-name").textContent = "Couldn’t load this artist"; $("d-body").innerHTML = `<p>Please close this and try again.</p>`;
+  }
+}
+function setDetailAdd() {
+  const on = inTray(state.detail.artist_id);
+  $("d-add").textContent = on ? "✓ In your shortlist (tap to remove)" : "Add to shortlist";
+}
+$("d-add").addEventListener("click", () => { if (state.detail) toggleTray(state.detail); });
 
-init().catch((err) => {
-  console.error("Init failed:", err);
-  $("list-msg").style.display = "block";
-  $("list-msg").innerHTML = '<div style="color:var(--text-secondary);">Failed to connect to Discovery server.</div>';
+// ---------- shortlist ----------
+function renderTrayCount() { $("tray-count").textContent = state.tray.length; }
+function renderTray() {
+  const t = state.tray;
+  $("t-sub").textContent = t.length ? `${t.length} ${t.length === 1 ? "artist" : "artists"}` : "";
+  $("t-body").innerHTML = t.length
+    ? t.map((a) => `<div class="t-row"><b>${esc(a.name)}</b><p>${n0(a.baseline)} → ${n0(a.recent)} listeners a month · ${pct(a.growth)}${a.soundalike_name ? ` · like ${esc(a.soundalike_name)}` : ""}</p><label><input type="checkbox" data-cmp="${a.artist_id}" ${state.cmp.has(a.artist_id) ? "checked" : ""}> Compare</label><button type="button" class="link-btn" data-rm="${a.artist_id}">Remove</button></div>`).join("")
+    : `<div class="t-empty"><p><b>Nothing here yet.</b></p><p>Add artists you’d consider for a playlist, then copy or download the list.</p></div>`;
+  ["t-copy", "t-csv", "t-clear"].forEach((id) => ($(id).disabled = !t.length));
+  state.cmp = new Set([...state.cmp].filter((id) => inTray(id)));
+  setCmpButton();
+}
+$("open-shortlist").addEventListener("click", (e) => { renderTray(); openLayer($("tray"), e.currentTarget); });
+function setCmpButton() {
+  const n = state.cmp.size; $("t-compare").disabled = n < 2;
+  $("t-compare").textContent = n < 2 ? "Compare (tick 2–3)" : `Compare ${n}`;
+}
+$("t-body").addEventListener("change", (e) => {
+  const id = +e.target.dataset.cmp; if (!id) return;
+  if (e.target.checked && state.cmp.size >= 3) { e.target.checked = false; toast("Compare up to 3 at a time."); return; }
+  e.target.checked ? state.cmp.add(id) : state.cmp.delete(id); setCmpButton();
+});
+const CHK = [["chk_every_month", "Growth is sustained"], ["chk_many_tracks", "Not a one-song wonder"], ["chk_real_gain", "A meaningful gain"], ["chk_fans_return", "Fans keep coming back"]];
+$("t-compare").addEventListener("click", async () => {
+  $("cmp-body").innerHTML = `<div class="skeleton"></div>`; $("cmp").showModal();
+  try {
+    const arts = await Promise.all([...state.cmp].map((id) => getArtist(id)));
+    const row = (label, f) => `<tr><th scope="row">${label}</th>${arts.map((a) => `<td>${f(a)}</td>`).join("")}</tr>`;
+    // each check shows its number, so "! 2.1 plays per listener (bar: 3)" explains itself
+    const cell = (ok, text) => ok === null || ok === undefined ? `<span class="na">– ${text}</span>` : `<span class="${ok ? "ok" : "flag"}">${ok ? "✓" : "!"} ${text}</span>`;
+    const up = (a) => [6, 7, 8].filter((m) => (a[`listeners_2026_0${m}`] ?? 0) > a.baseline).length;
+    const gain = (a) => Math.round(a.recent - a.baseline);
+    const checkRows = [
+      ["Growth is sustained", (a) => cell(a.chk_every_month, `Above the spring average in ${up(a)} of 3 recent months`)],
+      ["Not a one-song wonder", (a) => cell(a.chk_many_tracks, a.chk_many_tracks == null ? "No song data" : `Top song is ${n0(a.track_dependency * 100)}% of listeners`)],
+      ["A meaningful gain", (a) => cell(a.chk_real_gain, `${gain(a) >= 0 ? "+" : ""}${gain(a)} listeners a month (bar: +10)`)],
+      ["Fans keep coming back", (a) => cell(a.chk_fans_return, `${Number(a.stickiness).toFixed(1)} plays per listener (bar: 3.0)`)],
+    ];
+    const passed = (a) => CHK.filter(([k]) => a[k] === true).length;
+    const best = arts.reduce((m, a) => (passed(a) > passed(m) ? a : m), arts[0]);
+    const fast = arts.reduce((m, a) => (a.growth > m.growth ? a : m), arts[0]);
+    const tie = arts.filter((a) => passed(a) === passed(best)).length > 1;
+    const summary = `<p class="cmp-sum"><b>${tie ? "Evidence is mixed" : `${esc(best.name)} has the strongest evidence`}</b>${tie ? "" : ` (${passed(best)} of 4 checks pass)`}. ${esc(fast.name)} is growing fastest (${pct(fast.growth)}), from ${n0(fast.baseline)} to ${n0(fast.recent)} listeners${fast.baseline < 10 ? ", a small base, so one or two people move that number" : ""}.</p>`;
+    $("cmp-body").innerHTML = summary + `<table class="cmp"><thead><tr><th></th>${arts.map((a) => `<th scope="col">${esc(a.name)}<br><small class="meta">${esc(meta(a))}</small></th>`).join("")}</tr></thead><tbody>
+      ${row("Listeners a month", (a) => `<span class="big">${n0(a.baseline)} → ${n0(a.recent)}</span><br><span class="up">${pct(a.growth)}</span>`)}
+      ${row("Month by month", (a) => heat([3, 4, 5, 6, 7, 8].map((m) => a[`listeners_2026_0${m}`] ?? 0)))}
+      ${row("Our read", (a) => confPill(a.confidence) + `<br><small class="meta">${passed(a)} of 4 checks pass</small>`)}
+      ${checkRows.map(([l, f]) => row(l, f)).join("")}
+      ${row("Their listeners also play", (a) => a.soundalike_name ? `${esc(a.soundalike_name)} (${n0(a.soundalike_share * 100)}%)` : `<span class="na">No close match</span>`)}
+      ${row("Hear them", (a) => `<a href="${spotify(a)}" target="_blank" rel="noopener noreferrer">Spotify ↗</a> · <a href="${youtube(a)}" target="_blank" rel="noopener noreferrer">YouTube ↗</a>`)}
+    </tbody></table>`;
+  } catch (err) { console.error(err); $("cmp-body").innerHTML = `<p>Couldn’t load these artists. Please try again.</p>`; }
+});
+$("cmp-close").addEventListener("click", () => $("cmp").close());
+$("cmp").addEventListener("click", (e) => { if (e.target === $("cmp")) $("cmp").close(); });
+$("t-body").addEventListener("click", (e) => { const id = e.target.dataset.rm; if (id) { state.tray = state.tray.filter((a) => a.artist_id !== +id); saveTray(); renderTrayCount(); renderTray(); refreshAddButtons(); } });
+$("t-clear").addEventListener("click", () => { if (confirm("Remove everyone from your shortlist?")) { state.tray = []; saveTray(); renderTrayCount(); renderTray(); refreshAddButtons(); } });
+const line = (a) => `${a.name} (${country(a.country)}): ${n0(a.baseline)} → ${n0(a.recent)} listeners a month, ${pct(a.growth)}. ${(CONF[a.confidence] || CONF.early)[1]}.${a.soundalike_name ? ` Fans also play ${a.soundalike_name}.` : ""}`;
+$("t-copy").addEventListener("click", async () => {
+  const text = `Playlist shortlist\n\n${state.tray.map(line).join("\n")}`;
+  try { await navigator.clipboard.writeText(text); toast("Copied. Paste it anywhere."); } catch { toast("Couldn’t copy. Use Download CSV instead."); }
+});
+const cell = (v) => { let s = String(v ?? ""); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return `"${s.replace(/"/g, '""')}"`; }; // blocks spreadsheet formula injection
+$("t-csv").addEventListener("click", () => {
+  const head = ["Artist", "Country", "Genres", "Listeners/month before", "Listeners/month now", "Growth (%)", "Confidence", "Sounds like"];
+  const body = state.tray.map((a) => [a.name, country(a.country), a.top_genres || "", Math.round(a.baseline), Math.round(a.recent), Math.round(a.growth * 100), (CONF[a.confidence] || CONF.early)[1], a.soundalike_name || ""].map(cell).join(","));
+  const url = URL.createObjectURL(new Blob([[head.map(cell).join(","), ...body].join("\n")], { type: "text/csv;charset=utf-8" }));
+  const l = document.createElement("a"); l.href = url; l.download = "echoai-shortlist.csv"; l.click(); URL.revokeObjectURL(url);
+});
+
+// ---------- dialog + toast ----------
+$("open-how").addEventListener("click", () => $("how").showModal());
+$("how-close").addEventListener("click", () => $("how").close());
+$("how").addEventListener("click", (e) => { if (e.target === $("how")) $("how").close(); });
+let toastTimer = 0;
+function toast(msg) { const t = $("toast"); t.textContent = msg; t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.hidden = true), 2400); }
+
+// ---------- init ----------
+async function init() {
+  renderTrayCount();
+  try {
+    const [opts, sum] = await Promise.all([getOptions(), getSummary()]);
+    state.summary = sum; state.popularSeeds = opts.seeds;
+    $("dataset-badge").textContent = sum.is_sample
+      ? `Demo dataset · ${n0(sum.n_artists)} artists · March–August 2026`
+      : `${n0(sum.n_scored)} artists tracked · March–August 2026`;
+    $("lede").textContent = `${n0(sum.n_emerging)} of ${n0(sum.n_scored)} tracked artists meet our bar for emerging: small audience, fast growth. Start with the list, or narrow it below.`;
+  } catch (e) { console.error(e); }
+  await load();
+}
+init();
+
+// ---------- top-level sections (tabs) ----------
+const VIEWS = ["find", "data", "patterns"];
+function showView(v, top = true) {
+  VIEWS.forEach((id) => {
+    const on = id === v, t = $(`view-${id}`);
+    $(`panel-${id}`).hidden = !on; t.setAttribute("aria-selected", String(on)); t.tabIndex = on ? 0 : -1;
+  });
+  if (top) window.scrollTo({ top: 0, behavior: "smooth" });
+}
+$("views").addEventListener("click", (e) => {
+  const t = e.target.closest("[data-view-tab]"); if (!t) return;
+  showView(t.dataset.viewTab, window.scrollY > 300);
+});
+$("views").addEventListener("keydown", (e) => {
+  if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+  const cur = VIEWS.findIndex((id) => $(`view-${id}`).getAttribute("aria-selected") === "true");
+  const next = VIEWS[(cur + (e.key === "ArrowRight" ? 1 : -1) + VIEWS.length) % VIEWS.length];
+  showView(next, false); $(`view-${next}`).focus();
 });

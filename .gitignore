@@ -26,3 +26,8 @@ Thumbs.db
 
 # Python bytecode
 __pycache__/
+
+# Local scratch and tool folders
+.tmp/
+.claude/
+data/clean/*.csv.gz
