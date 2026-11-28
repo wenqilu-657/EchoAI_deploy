@@ -58,3 +58,17 @@ export async function getTracks(id, n = 5) {
   cache.set(key, data);
   return data;
 }
+
+export async function getSummary() {
+  return req("/api/summary");
+}
+
+export async function searchSeeds(q, n = 8) {
+  return req(`/api/seeds?q=${encodeURIComponent(q)}&n=${n}`);
+}
+
+export async function getInsights(params = {}) {
+  const sp = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== null && v !== "") sp.set(k, v);
+  return req(`/api/insights?${sp.toString()}`);
+}

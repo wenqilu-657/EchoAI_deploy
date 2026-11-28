@@ -1,561 +1,243 @@
 <!doctype html>
-<html lang="en" data-theme="theme-light">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>EchoAI · Emerging Artist Discovery</title>
+  <title>EchoAI · Find artists on the rise</title>
+  <meta name="description" content="Find small, fast-growing artists for your playlists, with the evidence to back each pick.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Ccircle cx=%2716%27 cy=%2716%27 r=%2712%27 fill=%27none%27 stroke=%27%233d3fbf%27 stroke-width=%274%27/%3E%3Ccircle cx=%2716%27 cy=%2716%27 r=%274%27 fill=%27%233d3fbf%27/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..800&family=Instrument+Sans:wght@400..700&display=swap">
   <link rel="stylesheet" href="styles.css">
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 </head>
 <body>
-  <div class="app-container">
-    <!-- Header -->
-    <header>
-      <div class="brand-wrap">
-        <div class="brand-icon">🎵</div>
-        <div class="brand-text">
-          <h1>
-            EchoAI Discovery
-            <span class="badge-tag">USC DSO 576</span>
-          </h1>
-          <p>Editorial Curation Platform for Breakout Independent Music</p>
-        </div>
+  <a class="skip" href="#results">Skip to results</a>
+
+  <header class="top">
+    <div class="wrap top-inner">
+      <a class="brand" href="./" aria-label="EchoAI home"><span class="brand-mark" aria-hidden="true"></span>EchoAI</a>
+      <nav class="top-nav" aria-label="Main">
+        <a class="btn btn-ghost" href="explore.html" target="_blank" rel="noopener" id="open-explore" title="Change what counts as an emerging artist (opens in a new tab)">Edit the “emerging” definition <span aria-hidden="true">↗</span><span class="sr"> (opens in a new tab)</span></a>
+        <button type="button" class="link-btn" id="open-how">How this works</button>
+        <button type="button" class="btn btn-ghost" id="open-shortlist">Shortlist <span class="count" id="tray-count">0</span></button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap" id="main">
+    <!-- 1. FIND -->
+    <section class="intro" aria-labelledby="h-intro">
+      <div class="intro-text">
+      <p class="eyebrow" id="dataset-badge">Loading…</p>
+      <h1 id="h-intro">Who should you add to a playlist this week?</h1>
+      <p class="lede" id="lede">Artists with small audiences that are growing fast, ranked, with the evidence behind each pick.</p>
       </div>
-
-      <div class="header-actions">
-        <select id="theme-selector" class="theme-select" title="Color Palette Theme">
-          <option value="theme-light" selected>☀️ Clean Light</option>
-          <option value="theme-midnight">🌙 Midnight Navy</option>
-          <option value="theme-sepia">📜 Archival Sepia</option>
-        </select>
-
-        <button type="button" class="btn-secondary" id="btn-open-cleaning">
-          <span>📊</span>
-          <span>Data & Cleaning Info</span>
-        </button>
-      </div>
-    </header>
-
-    <!-- ====================================================================
-         STAGE 1: Welcome & Curator Launchpad (Curator Mission Control)
-         ==================================================================== -->
-    <section id="stage-launchpad" class="stage-view">
-      <div class="launchpad-hero">
-        <div class="launchpad-pill">
-          <span>⚡</span>
-          <span>USC MSBA DSO 576 · ListenBrainz Telemetry Engine</span>
-        </div>
-        <h1 class="launchpad-title">
-          Find Tomorrow's Headliners Before Mainstream Algorithms
-        </h1>
-        <p class="launchpad-desc">
-          Leveraging 6 months of ListenBrainz scrobbles (March–August 2026) joined with MusicBrainz catalog release dates to uncover breakout independent artists with small audiences and exponential listener velocity.
-        </p>
-
-        <div class="launchpad-stats-row">
-          <div class="launchpad-stat-chip">Catalog: <b>58 Artists</b></div>
-          <div class="launchpad-stat-chip">Qualified Breakouts: <b>6 Emerging Acts</b></div>
-          <div class="launchpad-stat-chip">Observation Window: <b>6 Months Telemetry</b></div>
-          <div class="launchpad-stat-chip">Analytics: <b>100% Deterministic Code</b></div>
-        </div>
-
-        <div class="launchpad-cta-row">
-          <button type="button" class="btn-hero-primary" id="btn-enter-studio">
-            <span>🚀 Enter Discovery Studio</span>
-            <span>→</span>
-          </button>
-          <button type="button" class="btn-ghost" id="btn-launch-cleaning">
-            <span>Data & Cleaning Methodology</span>
-          </button>
-        </div>
-      </div>
-
-      <!-- Curator Quick-Start Portals -->
-      <div class="portals-section-title">Select a Curatorial Discovery Mission</div>
-      <div class="curator-portals-grid">
-        <!-- Mission 1: Rocket Ships -->
-        <div class="portal-card" data-mission="rockets">
-          <div class="portal-card-top">
-            <span class="portal-icon">🚀</span>
-            <span class="portal-badge" style="color:#059669; background:rgba(5,150,105,0.08);">Fastest Growth</span>
-          </div>
-          <h3 class="portal-title">Breakout Rockets</h3>
-          <p class="portal-desc">
-            Spot early-stage acts experiencing exponential listener acceleration (>500% gain) before their sound becomes saturated.
-          </p>
-          <div class="portal-meta-row">
-            <span class="portal-stat-text">Top Velocity · Debuted 2023+</span>
-            <span class="portal-action-link">Launch Mission →</span>
-          </div>
-        </div>
-
-        <!-- Mission 2: Official Emerging Shortlist (Editorial Summary) -->
-        <div class="portal-card" data-mission="emerging">
-          <div class="portal-card-top">
-            <span class="portal-icon">🌟</span>
-            <span class="portal-badge" style="color:var(--accent-primary); background:var(--accent-primary-dim);">Editorial Summary</span>
-          </div>
-          <h3 class="portal-title">The Official Emerging Shortlist</h3>
-          <p class="portal-desc">
-            The 6 mathematically verified breakout artists who pass strict 90th percentile growth and audience size cutoffs.
-          </p>
-          <div class="portal-meta-row">
-            <span class="portal-stat-text">6 Acts Qualified</span>
-            <span class="portal-action-link">Explore Shortlist →</span>
-          </div>
-        </div>
-
-        <!-- Mission 3: Global Underground -->
-        <div class="portal-card" data-mission="global">
-          <div class="portal-card-top">
-            <span class="portal-icon">🌍</span>
-            <span class="portal-badge" style="color:#7c3aed; background:rgba(124,58,237,0.08);">Cross-Border</span>
-          </div>
-          <h3 class="portal-title">Global Underground</h3>
-          <p class="portal-desc">
-            Uncover breakout independent artists emerging from international music markets outside the US (UK indie, Korea, Japan).
-          </p>
-          <div class="portal-meta-row">
-            <span class="portal-stat-text">International Acts · Non-US</span>
-            <span class="portal-action-link">Discover Global →</span>
-          </div>
-        </div>
-
-        <!-- Mission 4: Catalog & Benchmark Explorer -->
-        <div class="portal-card" data-mission="all">
-          <div class="portal-card-top">
-            <span class="portal-icon">🌐</span>
-            <span class="portal-badge" style="color:#0284c7; background:rgba(2,132,199,0.08);">Full Catalog</span>
-          </div>
-          <h3 class="portal-title">Catalog & Benchmark Explorer</h3>
-          <p class="portal-desc">
-            Benchmark emerging acts against global mainstream superstars like Taylor Swift, BTS, and Kendrick Lamar with full custom sliders.
-          </p>
-          <div class="portal-meta-row">
-            <span class="portal-stat-text">All 58 Artists Scored</span>
-            <span class="portal-action-link">Open Catalog →</span>
-          </div>
-        </div>
-      </div>
-
-
+      <aside class="mix-cover" id="mix-cover" aria-label="A mix made from the current list" hidden>
+        <div class="mix-tiles" id="mix-tiles"></div>
+        <p class="mix-title">This week’s mix</p>
+        <p class="mix-names" id="mix-names"></p>
+        <button type="button" class="btn btn-primary" id="mix-open">Build a 10-artist mix</button>
+      </aside>
     </section>
 
-    <!-- ====================================================================
-         STAGE 2: The Interactive Discovery Studio (The Full Dashboard)
-         ==================================================================== -->
-    <section id="stage-dashboard" class="stage-view" hidden>
-      <!-- Studio Top Navigation Bar -->
-      <div class="studio-nav-bar">
-        <button type="button" class="btn-back-hub" id="btn-back-hub" title="Return to Discovery Hub">
-          <span>←</span>
-          <span>Return to Discovery Hub</span>
-        </button>
+    <nav class="views" id="views" role="tablist" aria-label="Sections of this page">
+      <button type="button" role="tab" id="view-find" data-view-tab="find" aria-selected="true" aria-controls="panel-find"><b>1 · Find artists</b><span>Filter the list and open the evidence</span></button>
+      <button type="button" role="tab" id="view-data" data-view-tab="data" aria-selected="false" tabindex="-1" aria-controls="panel-data"><b>2 · What the data says</b><span>Summary, countries and genres</span></button>
+      <button type="button" role="tab" id="view-patterns" data-view-tab="patterns" aria-selected="false" tabindex="-1" aria-controls="panel-patterns"><b>3 · Patterns</b><span>Four other ways to spot rising artists</span></button>
+    </nav>
 
-        <span id="active-mission-pill" class="active-mission-pill">
-          Curator Studio: 🌟 Emerging Shortlist (6 Acts)
-        </span>
+    <div class="tabpanel" id="panel-find" role="tabpanel" aria-labelledby="view-find">
+    <p class="panel-desc"><b>How this tab works.</b> Choose any filters below (all optional), then scroll to the artist cards. Open a card to see the evidence, press <i>Add to shortlist</i> on the ones you like, and compare 2–3 side by side. Switch to <i>Sounds-like map</i> to see artists grouped by who their fans also play, and click a group name to open it.</p>
 
-        <div class="studio-quick-tabs">
-          <button type="button" class="studio-tab-btn" id="tab-jump-chart">📊 Map</button>
-          <button type="button" class="studio-tab-btn" id="tab-jump-sliders">🎛️ Sliders</button>
-          <button type="button" class="studio-tab-btn" id="tab-jump-results">🎴 List</button>
+    <section class="finder" aria-label="Narrow the list">
+      <div class="field field-seed">
+        <label for="seed">Sounds like <span class="optional">optional</span></label>
+        <div class="combo">
+          <input id="seed" type="text" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="seed-list" aria-autocomplete="list" placeholder="An artist your listeners already love">
+          <button type="button" class="seed-clear" id="seed-clear" aria-label="Clear artist" hidden>×</button>
+          <ul id="seed-list" class="combo-list" role="listbox" hidden></ul>
         </div>
+        <p class="hint" id="seed-hint">We match on who listens to both, since genre tags are missing for many artists.</p>
       </div>
 
-      <!-- Scope Switcher: Emerging vs All Artists -->
-      <div class="scope-toggle-bar">
-        <div class="scope-button-group">
-          <button type="button" class="scope-btn active" id="btn-scope-emerging">
-            <span>🌟 Emerging Shortlist</span>
-            <span class="scope-badge-count" id="scope-count-emerging">6</span>
-          </button>
-          <button type="button" class="scope-btn" id="btn-scope-all">
-            <span>🌐 All Artists in Database</span>
-            <span class="scope-badge-count" id="scope-count-all">58</span>
-          </button>
+      <fieldset class="field field-kind">
+        <legend>What kind of growth?</legend>
+        <div class="seg" role="radiogroup">
+          <label><input type="radio" name="kind" value="rising" checked><span>All emerging</span></label>
+          <label><input type="radio" name="kind" value="new"><span>Brand new</span></label>
         </div>
-        <div style="font-size:12px; color:var(--text-secondary);" id="scope-description">
-          Showing qualifying emerging acts meeting 90th percentile growth and audience criteria.
-        </div>
+        <p class="hint" id="kind-hint">Every artist that clears the bar, fastest growth first.</p>
+      </fieldset>
+
+      <div class="field field-where">
+        <label for="country">Artist’s home country</label>
+        <select id="country"><option value="">Any country</option></select>
+        <p class="hint">Pick a country to see only artists based there. The number is how many match.</p>
       </div>
 
-      <!-- Overview Metric Strip -->
-      <section class="overview-grid section-spacer">
-        <div class="metric-card">
-          <span class="metric-label" id="kpi-count-label">Qualifying Emerging Acts</span>
-          <span id="kpi-count" class="metric-value accent">Loading…</span>
-          <span class="metric-sub" id="kpi-sample-note">Local evaluation sample (58 scored)</span>
+      <fieldset class="field field-evidence">
+        <legend>Only show artists that pass <span class="optional">optional</span></legend>
+        <div class="pills">
+          <label><input type="checkbox" name="chk" value="sustained"><span>Growth is sustained</span></label>
+          <label><input type="checkbox" name="chk" value="songs"><span>Not a one-song wonder</span></label>
+          <label><input type="checkbox" name="chk" value="gain"><span>A meaningful gain</span></label>
+          <label><input type="checkbox" name="chk" value="fans"><span>Fans keep coming back</span></label>
         </div>
-        <div class="metric-card">
-          <span class="metric-label" id="kpi-size-label">Audience Limit (90th %)</span>
-          <span id="kpi-size" class="metric-value">Loading…</span>
-          <span class="metric-sub">Ceiling excluding established superstars</span>
-        </div>
-        <div class="metric-card">
-          <span class="metric-label" id="kpi-growth-label">Min Growth Rate (90th %)</span>
-          <span id="kpi-growth" class="metric-value accent">Loading…</span>
-          <span class="metric-sub">6-month listener gain floor</span>
-        </div>
-        <div class="metric-card">
-          <span class="metric-label">Top Benchmark Match</span>
-          <span id="kpi-anchor" class="metric-value">BTS (89%)</span>
-          <span class="metric-sub">Co-listening audience overlap</span>
-        </div>
-      </section>
-
-      <!-- Interactive Algorithm Tuning & Date Sliders Panel -->
-      <section class="tuning-panel section-spacer" id="tuning-panel">
-        <div class="tuning-header" id="tuning-toggle-btn">
-          <div class="tuning-title-wrap">
-            <span style="font-size:16px;">🎛️</span>
-            <h3 class="tuning-title">Interactive Algorithm Tuning & Date Sliders</h3>
-            <span class="tuning-badge">Real-Time Sliders</span>
-          </div>
-          <span class="tuning-toggle-icon" id="tuning-toggle-icon">▼ Click to Collapse</span>
-        </div>
-
-        <div class="tuning-grid" id="tuning-content">
-          <!-- Slider 1: Debut Release Year Slider -->
-          <div class="slider-group">
-            <div class="slider-label-row">
-              <span class="slider-label">Artist Debut Date</span>
-              <span class="slider-val-tag" id="val-release-year">Debuted ≥ Jan 1, 2023</span>
-            </div>
-            <input type="range" id="slider-release-year" class="slider-control" min="2015" max="2026" step="1" value="2023">
-            <div class="slider-scale-row">
-              <span>2015</span>
-              <span>2020</span>
-              <span>2023 (Default)</span>
-              <span>2026</span>
-            </div>
-          </div>
-
-          <!-- Slider 2: Growth Velocity Percentile Slider -->
-          <div class="slider-group">
-            <div class="slider-label-row">
-              <span class="slider-label">Growth Velocity Percentile</span>
-              <span class="slider-val-tag" id="val-growth-pct">≥ 90th Pct (Strict)</span>
-            </div>
-            <input type="range" id="slider-growth-pct" class="slider-control" min="50" max="99" step="1" value="90">
-            <div class="slider-scale-row">
-              <span>50% (Top Half)</span>
-              <span>75%</span>
-              <span>90% (Default)</span>
-              <span>99%</span>
-            </div>
-          </div>
-
-          <!-- Slider 3: Audience Ceiling Percentile Slider -->
-          <div class="slider-group">
-            <div class="slider-label-row">
-              <span class="slider-label">Audience Size Ceiling</span>
-              <span class="slider-val-tag" id="val-size-pct">≤ 90th Pct Size</span>
-            </div>
-            <input type="range" id="slider-size-pct" class="slider-control" min="50" max="99" step="1" value="90">
-            <div class="slider-scale-row">
-              <span>50% (Micro)</span>
-              <span>75%</span>
-              <span>90% (Default)</span>
-              <span>99%</span>
-            </div>
-          </div>
-
-          <!-- Slider 4: Baseline Activity Gate Slider -->
-          <div class="slider-group">
-            <div class="slider-label-row">
-              <span class="slider-label">Min Baseline Listeners</span>
-              <span class="slider-val-tag" id="val-baseline">≥ 5 Listeners (Mar 2026)</span>
-            </div>
-            <input type="range" id="slider-baseline" class="slider-control" min="1" max="25" step="1" value="5">
-            <div class="slider-scale-row">
-              <span>1</span>
-              <span>5 (Default)</span>
-              <span>15</span>
-              <span>25</span>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- Interactive Visualizer Panel (Chart with Zoom & Inspector) -->
-      <section class="visualizer-panel section-spacer" id="section-visualizer">
-        <div class="visualizer-header">
-          <div class="visualizer-title">
-            <h2 id="chart-heading">Audience Scale vs. Growth Velocity Map</h2>
-            <p id="chart-sub">Visualizing artists along monthly listener scale (X) and 6-month growth velocity (Y). Click any dot to inspect.</p>
-          </div>
-          <div class="chart-toggle-group">
-            <button type="button" class="chart-tab-btn active" id="btn-chart-scatter">Distribution Map</button>
-            <button type="button" class="chart-tab-btn" id="btn-chart-trajectories">6-Month Trajectories</button>
-          </div>
-        </div>
-
-        <!-- Interactive Chart Controls: Zoom & Scale Presets -->
-        <div class="chart-controls-bar">
-          <div style="font-size:12px; color:var(--text-secondary); font-weight:600;">Interactive Chart Zoom & Bounds:</div>
-          <div class="chart-zoom-group">
-            <button type="button" class="zoom-btn active" id="btn-zoom-auto" data-zoom="auto">🔍 Auto Scale</button>
-            <button type="button" class="zoom-btn" id="btn-zoom-emerging" data-zoom="emerging">🎯 Focus Emerging (0–350)</button>
-            <button type="button" class="zoom-btn" id="btn-zoom-superstars" data-zoom="superstars">👑 Superstars View</button>
-            <button type="button" class="zoom-btn" id="btn-zoom-velocity" data-zoom="velocity">⚡ Top Growth (>500%)</button>
-          </div>
-        </div>
-
-        <!-- Floating Selected Artist Inspector Bar -->
-        <div id="chart-inspector" class="chart-inspector-bar" style="display:none;">
-          <div class="chart-inspector-info">
-            <span style="font-size:16px;">🎧</span>
-            <div>
-              <b id="ins-name" style="color:var(--text-primary); font-size:13px;">EVAN</b>
-              <span id="ins-meta" style="color:var(--text-secondary); margin-left:8px;">Pop · US · Recent: 119/mo · Growth: +1456%</span>
-            </div>
-          </div>
-          <div class="chart-inspector-actions">
-            <button type="button" class="btn-ghost" id="btn-ins-spotlight" style="padding:4px 10px; font-size:11px;">Inspect Dossier</button>
-            <button type="button" class="btn-card-shortlist" id="btn-ins-add" style="width:auto; padding:4px 10px; font-size:11px;">+ Shortlist</button>
-          </div>
-        </div>
-
-        <div class="chart-canvas-box" id="scatter-wrap">
-          <canvas id="scatter"></canvas>
-        </div>
-      </section>
-
-      <!-- Meaningful Curator Filter Bar (No Jargon) -->
-      <section class="filters-panel section-spacer">
-        <div class="filters-controls-grid">
-          <!-- Search -->
-          <div class="input-group">
-            <label for="f-search">Search Artist / Keyword</label>
-            <input id="f-search" class="input-control" type="text" placeholder="e.g. EVAN, Taylor, BTS, Rock...">
-          </div>
-
-          <!-- Category / Status -->
-          <div class="input-group">
-            <label for="f-status">Artist Category</label>
-            <select id="f-status" class="input-control">
-              <option value="">All Categories</option>
-              <option value="emerging">🌟 Emerging Acts</option>
-              <option value="established">👑 Mainstream Benchmarks</option>
-              <option value="candidate">📈 Developing Candidates</option>
-            </select>
-          </div>
-
-          <!-- Genre -->
-          <div class="input-group">
-            <label for="f-genre">Genre / Style</label>
-            <select id="f-genre" class="input-control">
-              <option value="">All Genres</option>
-            </select>
-          </div>
-
-          <!-- Market / Country -->
-          <div class="input-group">
-            <label for="f-country">Market / Country</label>
-            <select id="f-country" class="input-control">
-              <option value="">All Markets</option>
-            </select>
-          </div>
-
-          <!-- Audience Scale Tier -->
-          <div class="input-group">
-            <label for="f-tier">Audience Scale</label>
-            <select id="f-tier" class="input-control">
-              <option value="">All Sizes</option>
-              <option value="micro">Micro (&lt; 50/mo)</option>
-              <option value="developing">Rising (50–300/mo)</option>
-              <option value="mainstream">Mainstream (&gt; 300/mo)</option>
-            </select>
-          </div>
-
-          <!-- Sort By -->
-          <div class="input-group">
-            <label for="f-sort">Sort By</label>
-            <select id="f-sort" class="input-control">
-              <option value="growth_desc">⚡ Highest Growth</option>
-              <option value="listeners_desc">👥 Most Listeners</option>
-              <option value="listeners_asc">📉 Smallest Audience</option>
-              <option value="name_asc">🔤 Name (A–Z)</option>
-            </select>
-          </div>
-
-          <button type="button" id="f-reset" class="btn-ghost" title="Reset all filters">Reset</button>
-        </div>
-      </section>
-
-      <!-- Main Workspace (Two-Column Discovery Layout) -->
-      <main class="workspace-grid section-spacer" id="main-workspace">
-        <!-- Left Column: Artist Results List -->
-        <section id="results-column">
-          <div class="column-header">
-            <div class="column-title">
-              <h2 id="results-heading">Qualifying Emerging Artists</h2>
-              <p id="results-counter">Scanning database…</p>
-            </div>
-            <!-- Working View Toggle Wrap -->
-            <div class="view-toggle-wrap">
-              <button type="button" id="btn-view-cards" class="view-btn active">🎴 Cards Grid</button>
-              <button type="button" id="btn-view-table" class="view-btn">📋 Data Table</button>
-            </div>
-          </div>
-
-          <!-- Global Status Messages -->
-          <div id="list-msg" style="display:none; padding: 24px; text-align: center; color: var(--text-secondary);"></div>
-
-          <!-- Cards View -->
-          <div id="cards-view" class="cards-container"></div>
-
-          <!-- Table View -->
-          <div id="table-view" class="table-panel" hidden>
-            <table id="table">
-              <thead></thead>
-              <tbody></tbody>
-            </table>
-          </div>
-
-          <!-- Pager -->
-          <div id="pager" style="margin-top: 20px; display: flex; justify-content: space-between; align-items: center; color: var(--text-secondary); font-size: 13px;"></div>
-        </section>
-
-        <!-- Right Column: Spotlight Artist Details -->
-        <aside id="spotlight-column">
-          <div class="spotlight-panel">
-            <div id="detail-empty" class="spotlight-empty">
-              <span class="spotlight-empty-icon">🎧</span>
-              <h3 style="margin:0 0 6px 0; color:var(--text-primary); font-size:16px;">Select an Artist</h3>
-              <p style="margin:0; font-size:13px;">Click on any artist card, table row, or chart node to inspect their listener trajectory, co-listening taste community, and breakout tracks.</p>
-            </div>
-
-            <div id="detail-body" hidden>
-              <div class="spotlight-header">
-                <div class="artist-monogram" id="d-avatar">E</div>
-                <div class="spotlight-name-block">
-                  <h2 id="d-name">EVAN</h2>
-                  <div id="d-meta" class="spotlight-meta-block">Person · KR · Catalogued: 2024-05-10</div>
-                </div>
-              </div>
-
-              <!-- Optional Audit Notice Badge -->
-              <div id="d-badge" style="margin-bottom: 14px;"></div>
-
-              <!-- Curator Editorial Note -->
-              <div class="editorial-note-box">
-                <span style="display:block; font-size:11px; font-weight:600; text-transform:uppercase; letter-spacing:0.05em; color:var(--text-tertiary); margin-bottom:4px;">Editorial Summary</span>
-                <div id="d-narrative">Loading summary…</div>
-              </div>
-
-              <!-- 6-Month Trajectory Chart -->
-              <div class="spotlight-section">
-                <div class="spotlight-section-title">6-Month Monthly Listener Trajectory</div>
-                <div class="spotlight-chart-box">
-                  <canvas id="trend"></canvas>
-                </div>
-              </div>
-
-              <!-- Fans Also Listen To (Co-Listening Overlap) -->
-              <div class="spotlight-section">
-                <div class="spotlight-section-title">Fans Also Listen To (Co-Listening Overlap)</div>
-                <div id="d-fans" class="taste-overlap-list"></div>
-              </div>
-
-              <!-- Top Recording Driver -->
-              <div class="spotlight-section">
-                <div class="spotlight-section-title">Lead Breakout Song</div>
-                <div id="d-tracks" class="top-tracks-list"></div>
-              </div>
-
-              <!-- Add to Shortlist Action -->
-              <div class="spotlight-action-row">
-                <button type="button" class="btn-primary-action" id="btn-add-detail">
-                  + Add to Playlist Shortlist
-                </button>
-              </div>
-            </div>
-          </div>
-        </aside>
-      </main>
+        <p class="hint" id="chk-hint">These are the four evidence checks. <b>Sustained:</b> above the spring average in June, July and August. <b>Not a one-song wonder:</b> their top song is under 65% of listeners. <b>Meaningful gain:</b> at least 10 more listeners a month. <b>Fans keep coming back:</b> more than 3 plays per listener. Artists with no song data fail the song check.</p>
+      </fieldset>
     </section>
 
-    <!-- Bottom Fixed Shortlist Tray -->
-    <div class="tray-fixed">
-      <div class="tray-inner">
-        <div class="tray-title-block">
-          <span class="tray-heading">Curator Shortlist:</span>
-          <span id="tray-count" style="font-size:12px; color:var(--text-secondary);">0 acts queued</span>
-          <div id="tray-body" class="tray-chips-scroll"></div>
-        </div>
-        <div class="tray-actions-block">
-          <button type="button" id="export" class="btn-export" disabled>Export CSV (Excel)</button>
-          <button type="button" id="tray-clear" class="btn-clear-tray">Clear</button>
-        </div>
+
+    <div class="result-bar">
+      <p id="result-line" role="status" aria-live="polite">Loading artists…</p>
+      <div id="active-chips" class="chips"></div>
+      <button type="button" class="btn btn-ghost" id="open-pl">Build a 10-artist mix</button>
+      <div class="view-toggle" role="group" aria-label="How to show the artists">
+        <button type="button" class="vt" data-view="list" aria-pressed="true">List</button>
+        <button type="button" class="vt" data-view="map" aria-pressed="false">Sounds-like map</button>
       </div>
     </div>
 
-    <!-- Data & Cleaning Transparency Modal -->
-    <div id="modal-cleaning" class="modal-overlay" style="display:none;">
-      <div class="modal-content">
-        <div class="modal-header">
-          <h2>Data Pipeline & Cleaning Transparency</h2>
-          <button type="button" class="modal-close-btn" id="btn-close-cleaning">✕</button>
-        </div>
-
-        <p style="color:var(--text-secondary); font-size:13px; margin-top:0;">
-          This dashboard runs on <b>ListenBrainz scrobble telemetry (March–August 2026)</b> joined with the <b>MusicBrainz core catalog database</b>.
-        </p>
-
-        <table class="cleaning-table">
-          <thead>
-            <tr>
-              <th>Cleaning Rule</th>
-              <th>What Was in Raw Data</th>
-              <th>Action Taken</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td><b>1. Bot Filtering</b></td>
-              <td>1,692 bot accounts scrobbling >500 songs/day</td>
-              <td>Excluded bots. Eliminated <b>39.2% of raw plays</b> to protect real human signals.</td>
-            </tr>
-            <tr>
-              <td><b>2. Play Deduplication</b></td>
-              <td>4.8 million duplicate play logs</td>
-              <td>Deduplicated exact same-second plays by the same user.</td>
-            </tr>
-            <tr>
-              <td><b>3. Non-Artist Entities</b></td>
-              <td><code>[unknown]</code>, soundtracks, ambient machines</td>
-              <td>Excluded special-purpose acts using MusicBrainz entity types.</td>
-            </tr>
-            <tr>
-              <td><b>4. Name Collisions</b></td>
-              <td>250 different musicians named "Indigo"</td>
-              <td>Unified on MusicBrainz MBID UUIDs; redirected merged IDs.</td>
-            </tr>
-            <tr>
-              <td><b>5. Missing Metadata</b></td>
-              <td>44% of artists have uncatalogued country/genre</td>
-              <td>Preserved as <code>Unknown</code>; never fabricated or imputed.</td>
-            </tr>
-            <tr>
-              <td><b>6. Activity Floor</b></td>
-              <td>Artists with 0, 0, 15 listeners creating fake +1500% spikes</td>
-              <td>Enforced $\ge 5$ baseline listeners/mo across $\ge 2$ active months.</td>
-            </tr>
-          </tbody>
-        </table>
-
-        <div class="modal-notice-box">
-          <b>Dataset Scale Notice:</b> The full canonical clean database contains <b>610,423 artists</b> and yields <b>1,131 emerging acts</b>. This local browser evaluation is running on a lightweight <b>58-artist test fixture (56 KB)</b> so the repository is self-contained and clones instantly for instructor grading.
-        </div>
+    <section id="results" aria-label="Results">
+      <div id="map-view" hidden>
+        <p class="sub" id="map2-cap"></p>
+        <div class="legend" aria-hidden="true"><span class="lg strong"></span>Strong signal <span class="lg promising"></span>Promising <span class="lg early"></span>Early signal <span class="lg-note">Bigger dot = bigger audience</span></div>
+        <div id="sound-map" class="soundmap"></div>
       </div>
-    </div>
-  </div>
+      <div id="cards" class="grid"></div>
+      <div id="empty" class="empty" hidden></div>
+      <div class="more-row"><button type="button" class="btn btn-ghost" id="more" hidden>Show more</button></div>
+    </section>
 
+    <section class="near" id="near-wrap" hidden aria-labelledby="h-near">
+      <h2 id="h-near">Almost made it</h2>
+      <p class="sub" id="near-sub"></p>
+      <div id="near" class="grid grid-compact"></div>
+    </section>
+
+    </div>
+
+    <div class="tabpanel" id="panel-data" role="tabpanel" aria-labelledby="view-data" hidden>
+    <p class="panel-desc"><b>How this tab works.</b> This summarises the artists in your current list. Read the cards for the headline, then click a bar to filter by country or genre. That jumps you back to <i>Find artists</i> with the filter applied.</p>
+    <section class="insights" id="insights" aria-labelledby="h-ins" hidden>
+      <h2 id="h-ins">What the data says</h2>
+      <div id="ins-cards" class="ins-cards"></div>
+    </section>
+
+    <section class="bars-wrap" id="bars-wrap" aria-labelledby="h-bars" hidden>
+      <h2 id="h-bars">Explore by country and genre</h2>
+      <p class="sub">Click a bar to filter the artists below. Click it again to clear.</p>
+      <div class="bars2">
+        <div><h3>Where they’re from</h3><div id="bars-country" class="bars"></div><p class="note" id="country-note"></p></div>
+        <div><h3>What they play</h3><div id="bars-genre" class="bars"></div><p class="note" id="genre-note"></p></div>
+      </div>
+    </section>
+
+    </div>
+
+    <div class="tabpanel" id="panel-patterns" role="tabpanel" aria-labelledby="view-patterns" hidden>
+    <p class="panel-desc"><b>How this tab works.</b> Each sub-tab looks at all the data from a different angle. Click a name to open its evidence, or use the link on a row (for example <i>Show artists like this</i>) to jump to Find artists with that artist filled in.</p>
+    <section class="more" id="more-wrap" aria-labelledby="h-more" hidden>
+      <h2 id="h-more">More ways to look</h2>
+      <div class="tabs" role="tablist" aria-label="More ways to look">
+        <button type="button" role="tab" id="tab-gateways" aria-selected="true" aria-controls="more-pane" data-tab="gateways">Gateway artists</button>
+        <button type="button" role="tab" id="tab-superfans" aria-selected="false" aria-controls="more-pane" data-tab="superfans" tabindex="-1">Superfan artists</button>
+        <button type="button" role="tab" id="tab-breakouts" aria-selected="false" aria-controls="more-pane" data-tab="breakouts" tabindex="-1">Breakout months</button>
+        <button type="button" role="tab" id="tab-cohorts" aria-selected="false" aria-controls="more-pane" data-tab="cohorts" tabindex="-1">Debut years</button>
+      </div>
+      <div id="more-pane" role="tabpanel" tabindex="0"></div>
+    </section>
+    </div>
+
+  </main>
+
+  <footer class="wrap foot">
+    <p>Built from ListenBrainz listening data (March–August 2026) and MusicBrainz artist records. Artist pictures come from Spotify. Counts are listeners in that sample, so treat a pick as a lead to check, not a verdict.</p>
+  </footer>
+
+  <!-- 2. VERIFY: artist drawer -->
+  <div class="scrim" id="scrim" hidden></div>
+  <aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="d-name" hidden tabindex="-1">
+    <div class="drawer-head">
+      <div>
+        <h2 id="d-name"></h2>
+        <p class="meta" id="d-meta"></p>
+      </div>
+      <button type="button" class="icon-btn" id="d-close" aria-label="Close">×</button>
+    </div>
+    <div class="drawer-body" id="d-body"></div>
+    <div class="drawer-foot"><button type="button" class="btn btn-primary btn-block" id="d-add">Add to shortlist</button></div>
+  </aside>
+
+  <!-- 3. SHORTLIST -->
+  <aside class="drawer" id="tray" role="dialog" aria-modal="true" aria-labelledby="t-title" hidden tabindex="-1">
+    <div class="drawer-head">
+      <div><h2 id="t-title">Your shortlist</h2><p class="meta" id="t-sub"></p></div>
+      <button type="button" class="icon-btn" id="t-close" aria-label="Close">×</button>
+    </div>
+    <div class="drawer-body" id="t-body"></div>
+    <div class="drawer-foot tray-actions">
+      <button type="button" class="btn btn-primary" id="t-compare" disabled>Compare</button>
+      <button type="button" class="btn btn-ghost" id="t-copy">Copy as text</button>
+      <button type="button" class="btn btn-ghost" id="t-csv">Download CSV</button>
+      <button type="button" class="link-btn" id="t-clear">Clear all</button>
+    </div>
+  </aside>
+
+  <!-- Playlist mix -->
+  <dialog id="pl" class="wide" aria-labelledby="pl-title">
+    <div class="dialog-head"><h2 id="pl-title">A balanced 10-artist mix</h2><button type="button" class="icon-btn" id="pl-close" aria-label="Close">×</button></div>
+    <div id="pl-body"></div>
+    <div class="pl-actions"><button type="button" class="btn btn-primary" id="pl-add">Add all to shortlist</button></div>
+  </dialog>
+
+  <!-- Cluster detail -->
+  <dialog id="cl" class="wide" aria-labelledby="cl-title">
+    <div class="dialog-head"><h2 id="cl-title"></h2><button type="button" class="icon-btn" id="cl-close" aria-label="Close">×</button></div>
+    <div id="cl-body"></div>
+    <div class="pl-actions"><button type="button" class="btn btn-primary" id="cl-add">Add all to shortlist</button></div>
+  </dialog>
+
+  <!-- Compare -->
+  <dialog id="cmp" class="wide" aria-labelledby="cmp-title">
+    <div class="dialog-head"><h2 id="cmp-title">Side by side</h2><button type="button" class="icon-btn" id="cmp-close" aria-label="Close">×</button></div>
+    <div id="cmp-body" class="cmp-scroll"></div>
+  </dialog>
+
+  <!-- How it works -->
+  <dialog id="how" aria-labelledby="how-title">
+    <div class="dialog-head"><h2 id="how-title">How this works</h2><button type="button" class="icon-btn" id="how-close" aria-label="Close">×</button></div>
+    <ol class="steps">
+      <li><b>Find.</b> We rank artists whose audience is small but growing fast. Narrow by who they sound like, the kind of growth, the country or genre, or the evidence checks. Try the Sounds-like map, the extra views under “More ways to look”, or let us build a balanced 10-artist mix.</li>
+      <li><b>Verify.</b> Open any artist to see four checks on whether the growth looks real: is it sustained, spread across songs, a meaningful gain, and do fans keep returning.</li>
+      <li><b>Shortlist.</b> Keep the ones you like, compare up to three side by side, then copy them as text or download a CSV.</li>
+    </ol>
+    <h3>What “emerging” means here</h3>
+    <p id="how-def"></p>
+    <h3>Good to know</h3>
+    <ul class="notes">
+      <li>“Listeners” are people in the ListenBrainz sample, not all streams on any platform.</li>
+      <li>Percent growth can mislead on tiny audiences, so every card shows the real numbers first.</li>
+      <li>Genre tags exist for only some artists. That is why “sounds like” uses overlapping listeners instead.</li>
+    </ul>
+    <details class="how-clean">
+      <summary>How the data was cleaned</summary>
+      <table class="clean-table">
+        <thead><tr><th>Rule</th><th>What we found</th><th>What we did</th></tr></thead>
+        <tbody>
+          <tr><td>Bots</td><td>1,692 accounts scrobbling over 500 songs a day</td><td>Excluded them, removing 39.2% of raw plays</td></tr>
+          <tr><td>Duplicates</td><td>4.8 million repeated play logs</td><td>Removed same-second repeats by the same user</td></tr>
+          <tr><td>Non-artists</td><td>“[unknown]”, soundtracks, ambient machines</td><td>Excluded by MusicBrainz entity type</td></tr>
+          <tr><td>Name clashes</td><td>250 different musicians named “Indigo”</td><td>Matched on MusicBrainz IDs, not names</td></tr>
+          <tr><td>Missing info</td><td>44% of artists lack country or genre</td><td>Shown as Unknown, never guessed</td></tr>
+          <tr><td>Tiny starts</td><td>Artists going 0, 0, 15 look like +1500%</td><td>Required 5+ listeners a month in at least 2 baseline months</td></tr>
+        </tbody>
+      </table>
+    </details>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
   <script type="module" src="app.js"></script>
 </body>
 </html>

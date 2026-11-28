@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>EchoAI · Tune &amp; chart</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Ccircle cx=%2716%27 cy=%2716%27 r=%2712%27 fill=%27none%27 stroke=%27%233d3fbf%27 stroke-width=%274%27/%3E%3Ccircle cx=%2716%27 cy=%2716%27 r=%274%27 fill=%27%233d3fbf%27/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="top">
+    <div class="wrap top-inner">
+      <a class="brand" href="./" aria-label="EchoAI home"><span class="brand-mark" aria-hidden="true"></span>EchoAI</a>
+      <nav class="top-nav" aria-label="Main"><a class="btn btn-ghost" href="./">← Back to artists</a></nav>
+    </div>
+  </header>
+  <main class="wrap" id="main">
+    <section class="intro">
+      <p class="eyebrow">Tune &amp; chart</p>
+      <h1>What counts as “emerging”?</h1>
+      <p class="lede" id="x-count">Loading…</p>
+    </section>
+
+    <section class="panel panel-open" aria-labelledby="h-tune">
+      <div class="panel-body">
+        <h2 id="h-tune">Change what counts as “emerging”</h2>
+        <p class="sub">Move a slider and the chart below updates. Your choices carry over to the artist list in the other tab.</p>
+        <div class="sliders">
+          <div class="slider"><label for="s-size">How small is “small”?</label><input type="range" id="s-size" min="50" max="99" value="90"><p class="slider-out" id="o-size"></p></div>
+          <div class="slider"><label for="s-growth">How fast is “fast”?</label><input type="range" id="s-growth" min="50" max="99" value="90"><p class="slider-out" id="o-growth"></p></div>
+          <div class="slider"><label for="s-year">How new?</label><input type="range" id="s-year" min="2020" max="2026" value="2023"><p class="slider-out" id="o-year"></p></div>
+          <div class="slider"><label for="s-base">Starting audience</label><input type="range" id="s-base" min="3" max="25" value="5"><p class="slider-out" id="o-base"></p></div>
+        </div>
+        <button type="button" class="link-btn" id="reset-tuning">Reset to defaults</button>
+      </div>
+    </section>
+
+    <section class="panel panel-open" aria-labelledby="h-map">
+      <div class="panel-body">
+        <h2 id="h-map">See where every artist sits</h2>
+        <p class="sub" id="map-caption"></p>
+        <div id="map" class="map" role="img" aria-label="Chart of audience size against growth"></div>
+      </div>
+    </section>
+  </main>
+  <script type="module" src="explore.js"></script>
+</body>
+</html>

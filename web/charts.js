@@ -1,582 +1,109 @@
-// Visual Rendering Engine (EchoAI — DSO 576)
-// Drawing only: no fetch calls, no state mutations.
+// Tiny SVG charts. Each function returns an SVG string; app.js decides where it goes.
+// Everything is labelled directly on the chart, so there are no unexplained lines.
 
-const esc = (s) =>
-  String(s ?? "").replace(
-    /[&<>"']/g,
-    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])
-  );
+const MONTHS = ["Mar", "Apr", "May", "Jun", "Jul", "Aug"];
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const n0 = (x) => Math.round(x).toLocaleString("en-US");
 
-export function getThemeAccent() {
-  if (typeof window === "undefined") return "#f59e0b";
-  return getComputedStyle(document.documentElement).getPropertyValue("--accent-primary").trim() || "#f59e0b";
+// 6 values -> small line with the last point highlighted.
+export function sparkline(values, w = 120, h = 36) {
+  const max = Math.max(...values, 1), min = Math.min(...values, 0);
+  const pad = 4;
+  const pts = values.map((v, i) => [pad + (i * (w - 2 * pad)) / (values.length - 1), h - pad - ((v - min) / (max - min || 1)) * (h - 2 * pad)]);
+  const [lx, ly] = pts[pts.length - 1];
+  return `<svg class="spark" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" aria-hidden="true">
+    <polyline points="${pts.map((p) => p.join(",")).join(" ")}" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+    <circle cx="${lx}" cy="${ly}" r="3.5" fill="currentColor"/></svg>`;
 }
 
-/**
- * Generates an ultra-clean, zero-overhead inline SVG sparkline curve.
- * Used inside artist cards and table rows without Chart.js overhead.
- */
-export function generateSparklineSvg(data = [], width = 100, height = 28) {
-  if (!data || data.length < 2) return "";
-  const values = data.map((v) => Number(v) || 0);
-  const min = Math.min(...values);
-  const max = Math.max(...values);
-  const range = max - min || 1;
-  const padding = 3;
-
-  const points = values.map((val, idx) => {
-    const x = padding + (idx / (values.length - 1)) * (width - 2 * padding);
-    const y = height - padding - ((val - min) / range) * (height - 2 * padding);
-    return `${x.toFixed(1)},${y.toFixed(1)}`;
-  });
-
-  const polyline = points.join(" ");
-  const lastPoint = points[points.length - 1].split(",");
-  const strokeColor = getThemeAccent();
-
-  return `
-    <svg class="sparkline-svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" style="display:block;">
-      <polyline
-        fill="none"
-        stroke="${strokeColor}"
-        stroke-width="2"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        points="${polyline}"
-      />
-      <circle cx="${lastPoint[0]}" cy="${lastPoint[1]}" r="3" fill="${strokeColor}" />
-    </svg>
-  `;
+// Monthly listeners, with "before" and "recent" halves shaded and averaged.
+export function trendChart(rows) {
+  const v = MONTHS.map((_, i) => Number(rows[i]?.listeners ?? 0));
+  const W = 560, H = 250, L = 44, R = 16, T = 46, B = 34;
+  const max = Math.max(...v, 5) * 1.12;
+  const step = max <= 10 ? 2 : max <= 50 ? 10 : max <= 100 ? 20 : max <= 500 ? 100 : 200;
+  const top = Math.ceil(max / step) * step;
+  const x = (i) => L + (i * (W - L - R)) / 5;
+  const y = (val) => T + (1 - val / top) * (H - T - B);
+  const avg = (a) => a.reduce((s, q) => s + q, 0) / a.length;
+  const bAvg = avg(v.slice(0, 3)), rAvg = avg(v.slice(3));
+  const midX = (x(2) + x(3)) / 2;
+  let grid = "";
+  for (let t = 0; t <= top; t += step) {
+    grid += `<line x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}" class="grid-line"/><text x="${L - 8}" y="${y(t) + 4}" text-anchor="end" class="axis">${t}</text>`;
+  }
+  const line = v.map((val, i) => `${x(i)},${y(val)}`).join(" ");
+  const dots = v.map((val, i) => `<circle cx="${x(i)}" cy="${y(val)}" r="4.5" class="trend-dot ${i >= 3 ? "recent" : ""}"/><text x="${x(i)}" y="${y(val) - 10}" text-anchor="middle" class="val">${n0(val)}</text>`).join("");
+  const xl = MONTHS.map((m, i) => `<text x="${x(i)}" y="${H - 10}" text-anchor="middle" class="axis">${m}</text>`).join("");
+  return `<svg class="trend" viewBox="0 0 ${W} ${H}" role="img" aria-label="Listeners per month, March to August: ${v.join(", ")}">
+    <rect x="${L}" y="${T - 40}" width="${midX - L}" height="${H - B - T + 40}" class="band-before"/>
+    <rect x="${midX}" y="${T - 40}" width="${W - R - midX}" height="${H - B - T + 40}" class="band-recent"/>
+    <text x="${(L + midX) / 2}" y="${T - 26}" text-anchor="middle" class="band-label">Before · avg ${n0(bAvg)}</text>
+    <text x="${(midX + W - R) / 2}" y="${T - 26}" text-anchor="middle" class="band-label strong">Recent · avg ${n0(rAvg)}</text>
+    ${grid}
+    <polyline points="${line}" class="trend-line" fill="none"/>${dots}${xl}</svg>`;
 }
 
-/**
- * Artist Name Annotation Plugin for Chart.js.
- * Renders legible artist name pills directly next to each scatter dot.
- */
-const artistScatterLabelsPlugin = {
-  id: "artistScatterLabels",
-  afterDatasetsDraw(chart) {
-    if (!chart || !chart.chartArea || !chart.ctx) return;
-    const { ctx } = chart;
-    const accent = getThemeAccent();
-    ctx.save();
-    ctx.font = "600 11px Inter, sans-serif";
-    ctx.textBaseline = "middle";
-
-    chart.data.datasets.forEach((dataset, datasetIndex) => {
-      if (dataset.type === "line" || !dataset.data) return;
-      const meta = chart.getDatasetMeta(datasetIndex);
-      if (meta.hidden) return;
-
-      meta.data.forEach((element, index) => {
-        const item = dataset.data[index];
-        if (!item || !item.r) return;
-
-        // In dense datasets, only label emerging acts, established anchors, or selected item
-        const r = item.r;
-        const isSelected = item.isSelected;
-        const shouldLabel = isSelected || r.is_emerging || (r.recent && r.recent > 300) || chart.data.datasets[0].data.length <= 12;
-        if (!shouldLabel) return;
-
-        const { x, y } = element;
-        const nameText = r.recent > 300
-          ? `👑 ${r.name} (${Math.round(r.recent)}/mo)`
-          : `${r.name} (+${Math.round((r.growth || 0) * 100)}%)`;
-
-        const textWidth = ctx.measureText(nameText).width;
-        const pillWidth = textWidth + 12;
-        const pillHeight = 20;
-        const pillX = Math.min(chart.chartArea.right - pillWidth - 4, x + 8);
-        const pillY = Math.max(chart.chartArea.top + 4, y - 10);
-
-        ctx.fillStyle = isSelected ? "rgba(245, 158, 11, 0.25)" : "rgba(24, 28, 38, 0.88)";
-        ctx.strokeStyle = isSelected ? accent : "rgba(255, 255, 255, 0.16)";
-        ctx.lineWidth = 1;
-
-        ctx.beginPath();
-        ctx.roundRect(pillX, pillY, pillWidth, pillHeight, 4);
-        ctx.fill();
-        ctx.stroke();
-
-        ctx.fillStyle = isSelected ? accent : "#f8fafc";
-        ctx.fillText(nameText, pillX + 6, pillY + pillHeight / 2);
-      });
-    });
-
-    ctx.restore();
-  },
-};
-
-/**
- * Renders the primary Growth vs. Audience Distribution Scatter Plot.
- * Uses clean linear scales, direct canvas artist labels, and benchmark lines.
- */
-export function renderScatter(
-  canvas,
-  rows = [],
-  th = {},
-  selectedId = null,
-  onSelect = null,
-  oldChart = null,
-  zoomPreset = "auto"
-) {
-  if (oldChart) {
-    oldChart.destroy();
-  }
-
-  if (!rows || rows.length === 0) {
-    return null;
-  }
-
-  const accent = getThemeAccent();
-  const xs = rows.map((r) => r.recent || 0);
-  const ys = rows.map((r) => (r.growth || 0) * 100);
-
-  const rawXmax = Math.max((th?.recent_cutoff || 100) * 1.15, Math.max(...xs) * 1.08, 100);
-  const rawYmax = Math.max((th?.growth_cutoff ? th.growth_cutoff * 100 : 100) * 1.1, Math.max(...ys) * 1.08, 200);
-
-  let scaleXMin = 0;
-  let scaleXMax = Math.ceil(rawXmax / 50) * 50;
-  let scaleYMin = 0;
-  let scaleYMax = Math.ceil(rawYmax / 100) * 100;
-
-  if (zoomPreset === "emerging") {
-    scaleXMax = Math.min(scaleXMax, Math.max(350, Math.round((th?.recent_cutoff || 150) * 1.25)));
-    scaleYMax = Math.min(scaleYMax, 1600);
-  } else if (zoomPreset === "velocity") {
-    scaleYMin = 400;
-    scaleXMax = Math.min(scaleXMax, 400);
-  } else if (zoomPreset === "superstars") {
-    scaleXMin = 150;
-    scaleYMax = Math.min(scaleYMax, 400);
-  }
-
-  // Background shaded target quadrant plugin
-  const quadrantPlugin = {
-    id: "quadrantShading",
-    beforeDraw(chart) {
-      const { ctx, chartArea, scales: { x, y } } = chart;
-      if (!chartArea || !x || !y) return;
-      if (!th || !th.recent_cutoff || th.growth_cutoff == null) return;
-
-      const cutoffX = x.getPixelForValue(th.recent_cutoff);
-      const cutoffY = y.getPixelForValue(th.growth_cutoff * 100);
-
-      ctx.save();
-      const qWidth = Math.max(0, Math.min(cutoffX, chartArea.right) - chartArea.left);
-      const qHeight = Math.max(0, cutoffY - chartArea.top);
-
-      ctx.fillStyle = "rgba(37, 99, 235, 0.05)";
-      ctx.fillRect(chartArea.left, chartArea.top, qWidth, qHeight);
-
-      ctx.restore();
-    },
-  };
-
-  const pointsData = rows.map((r) => ({
-    x: r.recent,
-    y: (r.growth || 0) * 100,
-    r,
-    isSelected: r.artist_id === selectedId,
-  }));
-
-  const datasets = [
-    {
-      label: "Artists in View",
-      type: "scatter",
-      data: pointsData,
-      backgroundColor: pointsData.map((d) => {
-        if (d.isSelected) return accent;
-        if (d.r.is_emerging) return accent;
-        if (d.r.artist_status === "established") return "#38bdf8";
-        return "rgba(148, 163, 184, 0.65)";
-      }),
-      borderColor: pointsData.map((d) => (d.isSelected ? "#ffffff" : "rgba(255, 255, 255, 0.3)")),
-      borderWidth: pointsData.map((d) => (d.isSelected ? 3 : 1)),
-      pointRadius: pointsData.map((d) => (d.isSelected ? 11 : d.r.is_emerging || d.r.recent > 300 ? 7 : 5)),
-      pointHoverRadius: 13,
-      pointHitRadius: 22,
-    },
-  ];
-
-  // Add benchmark cutoff lines
-  if (th?.recent_cutoff) {
-    datasets.push({
-      label: `Audience Limit (≤ ${Math.round(th.recent_cutoff)}/mo)`,
-      type: "line",
-      showLine: true,
-      data: [
-        { x: th.recent_cutoff, y: scaleYMin },
-        { x: th.recent_cutoff, y: scaleYMax },
-      ],
-      borderColor: "rgba(217, 119, 6, 0.7)",
-      borderDash: [5, 5],
-      borderWidth: 1.5,
-      pointRadius: 0,
-      pointHitRadius: 0,
-    });
-  }
-
-  if (th?.growth_cutoff != null) {
-    const gVal = th.growth_cutoff * 100;
-    datasets.push({
-      label: `Min Growth (≥ +${Math.round(gVal)}%)`,
-      type: "line",
-      showLine: true,
-      data: [
-        { x: scaleXMin, y: gVal },
-        { x: scaleXMax, y: gVal },
-      ],
-      borderColor: "rgba(217, 119, 6, 0.7)",
-      borderDash: [5, 5],
-      borderWidth: 1.5,
-      pointRadius: 0,
-      pointHitRadius: 0,
-    });
-  }
-
-  const chart = new Chart(canvas, {
-    data: { datasets },
-    options: {
-      responsive: true,
-      maintainAspectRatio: false,
-      animation: { duration: 250 },
-      onHover: (event, chartElement) => {
-        canvas.style.cursor = chartElement && chartElement.length ? "pointer" : "default";
-      },
-      scales: {
-        x: {
-          type: "linear",
-          min: scaleXMin,
-          max: scaleXMax,
-          grid: { color: "rgba(148, 163, 184, 0.12)" },
-          ticks: {
-            color: "#64748b",
-            font: { family: "Geist Mono, monospace", size: 11 },
-          },
-          title: {
-            display: true,
-            text: "Recent Monthly Listeners (Audience Scale)",
-            color: "#475569",
-            font: { size: 11, weight: "600" },
-          },
-        },
-        y: {
-          type: "linear",
-          min: scaleYMin,
-          max: scaleYMax,
-          grid: { color: "rgba(148, 163, 184, 0.12)" },
-          ticks: {
-            color: "#64748b",
-            font: { family: "Geist Mono, monospace", size: 11 },
-            callback: (v) => `+${Math.round(v)}%`,
-          },
-          title: {
-            display: true,
-            text: "Listener Growth Velocity (%)",
-            color: "#475569",
-            font: { size: 11, weight: "600" },
-          },
-        },
-      },
-      plugins: {
-        legend: {
-          display: true,
-          position: "top",
-          align: "end",
-          labels: {
-            color: "#64748b",
-            font: { size: 11 },
-            boxWidth: 12,
-            boxHeight: 2,
-          },
-        },
-        tooltip: {
-          backgroundColor: "rgba(15, 23, 42, 0.94)",
-          borderColor: "rgba(255, 255, 255, 0.15)",
-          borderWidth: 1,
-          padding: 12,
-          titleColor: "#f8fafc",
-          bodyColor: "#cbd5e1",
-          cornerRadius: 8,
-          callbacks: {
-            title: (items) => items[0]?.raw?.r?.name || items[0]?.dataset?.label || "",
-            label: (item) => {
-              const r = item.raw.r;
-              if (!r) return "";
-              const status = r.is_emerging
-                ? "🌟 Emerging Act"
-                : r.artist_status === "established"
-                ? "👑 Established Benchmark"
-                : "Candidate Act";
-              return [
-                `Status: ${status}`,
-                `Growth: +${Math.round((r.growth || 0) * 100)}% (Mar → Aug 2026)`,
-                `Recent Audience: ${Math.round(r.recent)} listeners/mo (Baseline: ${Math.round(r.baseline)})`,
-                r.soundalike_name
-                  ? `Fans also like: ${r.soundalike_name} (${Math.round((r.soundalike_share || 0) * 100)}% match)`
-                  : "",
-                `Market: ${r.country || "Unknown"}`,
-              ].filter(Boolean);
-            },
-          },
-        },
-      },
-      onClick: (_evt, elements) => {
-        if (!elements || elements.length === 0 || !onSelect) return;
-        const el = elements[0];
-        const dataset = datasets[el.datasetIndex];
-        if (dataset && dataset.data && dataset.data[el.index]?.r) {
-          onSelect(dataset.data[el.index].r.artist_id);
-        }
-      },
-    },
-    plugins: [quadrantPlugin, artistScatterLabelsPlugin],
-  });
-
-  chart._zoomPreset = zoomPreset;
-  chart._th = th;
-  chart._rawBounds = { scaleXMin, scaleXMax: rawXmax, scaleYMin, scaleYMax: rawYmax };
-  return chart;
+// Audience size (x, log) against growth (y, log). Only artists near the "emerging" bar, never superstars.
+export function mapChart(rows, th, selectedId) {
+  const pool = rows.filter((r) => r.recent > 0 && r.baseline > 0);
+  if (pool.length < 2) return "";
+  const W = 720, H = 420, L = 84, R = 20, T = 20, B = 52;
+  const gy = (r) => Math.max(r.growth, 0.05);
+  const xmin = Math.min(...pool.map((r) => r.recent)) * 0.8, xmax = Math.max(th.recent_cutoff, ...pool.map((r) => r.recent)) * 1.15;
+  const ymin = Math.min(...pool.map(gy), th.growth_cutoff) * 0.8, ymax = Math.max(...pool.map(gy)) * 1.35;
+  const lx = (v) => L + ((Math.log10(v) - Math.log10(xmin)) / (Math.log10(xmax) - Math.log10(xmin))) * (W - L - R);
+  const ly = (v) => T + (1 - (Math.log10(v) - Math.log10(ymin)) / (Math.log10(ymax) - Math.log10(ymin))) * (H - T - B);
+  const xt = [3, 10, 30, 100, 300, 1000].filter((t) => t >= xmin && t <= xmax);
+  const yt = [0.1, 0.3, 1, 3, 10, 30].filter((t) => t >= ymin && t <= ymax);
+  const grid = xt.map((t) => `<line x1="${lx(t)}" x2="${lx(t)}" y1="${T}" y2="${H - B}" class="grid-line"/><text x="${lx(t)}" y="${H - B + 18}" text-anchor="middle" class="axis">${t}</text>`).join("")
+    + yt.map((t) => `<line x1="${L}" x2="${W - R}" y1="${ly(t)}" y2="${ly(t)}" class="grid-line"/><text x="${L - 8}" y="${ly(t) + 4}" text-anchor="end" class="axis">+${n0(t * 100)}%</text>`).join("");
+  const zx = Math.min(lx(th.recent_cutoff), W - R), zy = ly(th.growth_cutoff);
+  const zone = `<rect x="${L}" y="${T}" width="${zx - L}" height="${Math.max(zy - T, 0)}" class="zone"/>
+    <text x="${L + 10}" y="${Math.max(zy - 10, T + 16)}" class="zone-label">Emerging zone</text>`;
+  const labelled = new Set(pool.filter((r) => r.is_emerging).sort((a, b) => b.growth - a.growth).slice(0, 1).map((r) => r.artist_id));
+  if (selectedId) labelled.add(selectedId);
+  const pts = [...pool].sort((a, b) => (a.artist_id === selectedId) - (b.artist_id === selectedId)).map((r) => {
+    const sel = r.artist_id === selectedId, cx = lx(r.recent), cy = ly(gy(r));
+    const cls = sel ? "pt sel" : r.is_emerging ? "pt em" : "pt near";
+    const label = labelled.has(r.artist_id) ? `<text x="${cx + (sel ? 14 : 10)}" y="${cy + 4}" class="pt-label ${sel ? "sel" : ""}">${esc(r.name)}</text>` : "";
+    return `<g class="${cls}" data-id="${r.artist_id}" tabindex="0" role="button" aria-label="${esc(r.name)}, ${n0(r.recent)} listeners a month, growth ${n0(r.growth * 100)} percent">
+      <title>${esc(r.name)}: ${n0(r.recent)} listeners a month, +${n0(r.growth * 100)}%</title>
+      ${sel ? `<circle cx="${cx}" cy="${cy}" r="14" class="halo"/>` : ""}<circle cx="${cx}" cy="${cy}" r="${sel ? 8 : r.is_emerging ? 6 : 4.5}" class="dot"/>${label}</g>`;
+  }).join("");
+  return `<svg viewBox="0 0 ${W} ${H}" class="mapsvg" preserveAspectRatio="xMidYMid meet">${zone}${grid}
+    <text x="${(L + W - R) / 2}" y="${H - 8}" text-anchor="middle" class="axis-title">Listeners per month, recent (smaller is to the left)</text>
+    <text transform="translate(16 ${(T + H - B) / 2}) rotate(-90)" text-anchor="middle" class="axis-title">Growth since March</text>${pts}</svg>`;
 }
 
-/**
- * Dynamically re-scales an existing Chart instance without destroying it.
- */
-export function setChartZoom(chart, mode) {
-  if (!chart || !chart.options || !chart.options.scales) return;
-  const th = chart._th || {};
-  const raw = chart._rawBounds || { scaleXMin: 0, scaleXMax: 400, scaleYMin: 0, scaleYMax: 1600 };
-
-  if (mode === "emerging") {
-    chart.options.scales.x.min = 0;
-    chart.options.scales.x.max = Math.min(Math.ceil(raw.scaleXMax), Math.max(350, Math.round((th.recent_cutoff || 150) * 1.25)));
-    chart.options.scales.y.min = 0;
-    chart.options.scales.y.max = 1600;
-  } else if (mode === "velocity") {
-    chart.options.scales.x.min = 0;
-    chart.options.scales.x.max = Math.min(Math.ceil(raw.scaleXMax), 400);
-    chart.options.scales.y.min = 400;
-    chart.options.scales.y.max = Math.ceil(raw.scaleYMax);
-  } else if (mode === "superstars") {
-    chart.options.scales.x.min = 150;
-    chart.options.scales.x.max = Math.ceil(raw.scaleXMax);
-    chart.options.scales.y.min = 0;
-    chart.options.scales.y.max = 350;
-  } else {
-    // Auto / All
-    chart.options.scales.x.min = 0;
-    chart.options.scales.x.max = Math.ceil(raw.scaleXMax / 50) * 50;
-    chart.options.scales.y.min = 0;
-    chart.options.scales.y.max = Math.ceil(raw.scaleYMax / 100) * 100;
-  }
-
-  chart._zoomPreset = mode;
-  chart.update();
+// Six cells, one per month, shaded by that artist's own peak: spike vs steady climb at a glance.
+export function heat(values) {
+  const max = Math.max(...values, 1);
+  return `<div class="heat" role="img" aria-label="Listeners per month, March to August: ${values.join(", ")}">${values.map((v, i) =>
+    `<span style="--a:${Math.round((v / max) * 60) + 6}%"><b>${n0(v)}</b><i>${MONTHS[i]}</i></span>`).join("")}</div>`;
 }
 
-/**
- * Comparative 6-Month Trajectory Plot.
- */
-export function renderMultiTrend(canvas, rows = [], selectedId = null, onSelect = null, oldChart = null) {
-  if (oldChart) {
-    oldChart.destroy();
-  }
-
-  if (!rows || rows.length === 0) return null;
-
-  const accent = getThemeAccent();
-  const months = ["Mar", "Apr", "May", "Jun", "Jul", "Aug"];
-
-  const zonesPlugin = {
-    id: "trajectoryZones",
-    beforeDraw(chart) {
-      const { ctx, chartArea, scales: { x } } = chart;
-      if (!chartArea || !x) return;
-      const mid = (x.getPixelForValue(2) + x.getPixelForValue(3)) / 2;
-      ctx.save();
-      ctx.fillStyle = "rgba(255, 255, 255, 0.02)";
-      ctx.fillRect(chartArea.left, chartArea.top, mid - chartArea.left, chartArea.bottom - chartArea.top);
-      ctx.fillStyle = "rgba(245, 158, 11, 0.04)";
-      ctx.fillRect(mid, chartArea.top, chartArea.right - mid, chartArea.bottom - chartArea.top);
-
-      ctx.font = "600 10px Geist Mono, monospace";
-      ctx.fillStyle = "#525e70";
-      ctx.fillText("BASELINE (MAR–MAY)", chartArea.left + 10, chartArea.top + 16);
-      ctx.fillStyle = accent;
-      ctx.fillText("RECENT (JUN–AUG)", mid + 10, chartArea.top + 16);
-      ctx.restore();
-    },
-  };
-
-  const topSubset = rows.slice(0, 10);
-  const datasets = topSubset.map((a) => {
-    const isSelected = a.artist_id === selectedId;
-    const values = [
-      a.listeners_2026_03 || 0,
-      a.listeners_2026_04 || 0,
-      a.listeners_2026_05 || 0,
-      a.listeners_2026_06 || 0,
-      a.listeners_2026_07 || 0,
-      a.listeners_2026_08 || 0,
-    ];
-
-    let color = isSelected ? accent : a.is_emerging ? accent : "rgba(148, 163, 184, 0.5)";
-
-    return {
-      label: `${a.name} (+${Math.round((a.growth || 0) * 100)}%)`,
-      data: values,
-      borderColor: color,
-      backgroundColor: isSelected ? "rgba(245, 158, 11, 0.15)" : "transparent",
-      fill: isSelected,
-      borderWidth: isSelected ? 3 : 1.5,
-      pointRadius: isSelected ? 5 : 3,
-      pointHoverRadius: 7,
-      pointBackgroundColor: color,
-      tension: 0.25,
-      artist_id: a.artist_id,
-    };
-  });
-
-  return new Chart(canvas, {
-    type: "line",
-    data: {
-      labels: months,
-      datasets,
-    },
-    options: {
-      responsive: true,
-      maintainAspectRatio: false,
-      animation: false,
-      scales: {
-        x: {
-          grid: { color: "rgba(255, 255, 255, 0.05)" },
-          ticks: { color: "#94a3b8", font: { family: "Geist Mono, monospace", size: 11 } },
-        },
-        y: {
-          beginAtZero: true,
-          grid: { color: "rgba(255, 255, 255, 0.05)" },
-          ticks: { color: "#94a3b8", font: { family: "Geist Mono, monospace", size: 11 } },
-          title: {
-            display: true,
-            text: "Distinct Monthly Listeners",
-            color: "#a3a8b4",
-            font: { size: 11, weight: "600" },
-          },
-        },
-      },
-      plugins: {
-        legend: {
-          position: "top",
-          align: "end",
-          labels: {
-            color: "#94a3b8",
-            font: { size: 11 },
-            boxWidth: 12,
-          },
-        },
-        tooltip: {
-          backgroundColor: "#181c26",
-          borderColor: "rgba(255, 255, 255, 0.15)",
-          borderWidth: 1,
-          padding: 10,
-          titleColor: "#f8fafc",
-          bodyColor: "#94a3b8",
-        },
-      },
-      onClick: (_evt, elements) => {
-        if (!elements || elements.length === 0 || !onSelect) return;
-        const dsIndex = elements[0].datasetIndex;
-        const artistId = datasets[dsIndex]?.artist_id;
-        if (artistId) onSelect(artistId);
-      },
-    },
-    plugins: [zonesPlugin],
-  });
-}
-
-/**
- * Single Artist 6-Month Listener Trend Curve (Right Spotlight Panel).
- */
-export function renderTrend(canvas, data = [], oldChart = null) {
-  if (oldChart) {
-    oldChart.destroy();
-  }
-
-  const accent = getThemeAccent();
-  const label = (m) => ["Mar", "Apr", "May", "Jun", "Jul", "Aug"][(m % 100) - 3] || String(m);
-
-  return new Chart(canvas, {
-    type: "line",
-    data: {
-      labels: data.map((d) => label(d.month)),
-      datasets: [
-        {
-          label: "Distinct Listeners",
-          data: data.map((d) => d.listeners),
-          borderColor: accent,
-          backgroundColor: "rgba(245, 158, 11, 0.12)",
-          fill: true,
-          tension: 0.25,
-          borderWidth: 2,
-          pointRadius: 4,
-          pointBackgroundColor: accent,
-        },
-      ],
-    },
-    options: {
-      responsive: true,
-      maintainAspectRatio: false,
-      animation: false,
-      scales: {
-        x: {
-          grid: { color: "rgba(255, 255, 255, 0.04)" },
-          ticks: { color: "#94a3b8", font: { size: 10, family: "Geist Mono, monospace" } },
-        },
-        y: {
-          beginAtZero: true,
-          grid: { color: "rgba(255, 255, 255, 0.04)" },
-          ticks: { color: "#94a3b8", font: { size: 10, family: "Geist Mono, monospace" } },
-        },
-      },
-      plugins: {
-        legend: { display: false },
-        tooltip: {
-          backgroundColor: "#181c26",
-          borderColor: "rgba(255, 255, 255, 0.15)",
-          borderWidth: 1,
-          padding: 8,
-          titleColor: "#f8fafc",
-          bodyColor: "#94a3b8",
-          callbacks: {
-            label: (i) => `${i.parsed.y} listeners`,
-          },
-        },
-      },
-    },
-  });
-}
-
-/**
- * Renders Taste Community Overlap Bars.
- */
-export function renderFans(container, data = []) {
-  if (!data || data.length === 0) {
-    container.innerHTML = '<div class="overlap-item" style="color:var(--text-tertiary);">No established soundalike matches found.</div>';
-    return;
-  }
-
-  const accent = getThemeAccent();
-  container.innerHTML = data
-    .slice(0, 5)
-    .map((f) => {
-      const sharePct = Math.round(f.share_of_fans * 100);
-      return `
-      <div class="overlap-item">
-        <span class="overlap-item-name">${esc(f.name)}</span>
-        <span class="overlap-item-share" style="color:${accent}; font-weight:700;">${sharePct}% shared fans</span>
-      </div>
-    `;
-    })
-    .join("");
+// "Who is rising near whom": one cluster per established artist their listeners also play. Dot size = audience, colour = our read.
+export function soundMap(rows) {
+  const groups = new Map();
+  rows.forEach((r) => { const k = r.soundalike_name || "No close match"; (groups.get(k) || groups.set(k, []).get(k)).push(r); });
+  const top = [...groups.entries()].sort((a, b) => b[1].length - a[1].length).slice(0, 8);
+  if (!top.length) return "";
+  const W = 1000, CW = 250, CH = 290, maxN = Math.min(40, Math.max(...top.map(([, g]) => g.length)));
+  const spread = Math.min(30, 105 / Math.sqrt(maxN)), grow = Math.min(1.7, spread / 13); // few dots: spread them out and draw them larger
+  const cells = top.map(([name, list], gi) => {
+    const cx = (gi % 4) * CW + CW / 2, cy = Math.floor(gi / 4) * CH + CH / 2 + 18;
+    const dots = [...list].sort((a, b) => b.growth - a.growth).slice(0, 40).map((r, i) => {
+      const a = i * 2.39996, d = spread * Math.sqrt(i + 0.6), x = cx + d * Math.cos(a), y = cy + d * Math.sin(a);
+      const rad = Math.min(14, (3.5 + Math.log2(Math.max(r.recent, 2)) * 0.9) * grow), cls = r.confidence || "early";
+      return `<g class="sm ${cls}" data-id="${r.artist_id}" tabindex="0" role="button" aria-label="${esc(r.name)}, ${n0(r.recent)} listeners a month, growth ${n0(r.growth * 100)} percent, ${cls} signal">
+        <title>${esc(r.name)}: ${n0(r.baseline)} to ${n0(r.recent)} listeners a month, +${n0(r.growth * 100)}%</title><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${rad.toFixed(1)}"/></g>`;
+    }).join("");
+    
+    return `<g class="smh" data-cluster="${esc(name)}" tabindex="0" role="button" aria-label="Open the ${esc(name)} group in detail, ${list.length} emerging artists"><rect x="${cx - CW / 2 + 8}" y="${cy - CH / 2 - 14}" width="${CW - 16}" height="44" rx="10" class="smh-bg"/>
+      <text x="${cx}" y="${cy - CH / 2 + 4}" text-anchor="middle" class="sm-title">${esc(name.length > 26 ? name.slice(0, 25) + "…" : name)}</text>
+      <text x="${cx}" y="${cy - CH / 2 + 22}" text-anchor="middle" class="sm-sub">${list.length} emerging · open group ›</text></g>${dots}`;
+  }).join("");
+  const H = top.length > 4 ? 2 * CH : CH;
+  return `<svg viewBox="0 0 ${W} ${H}" class="smsvg" preserveAspectRatio="xMidYMid meet">${cells}</svg>`;
 }

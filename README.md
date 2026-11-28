@@ -127,3 +127,20 @@ Deployed on Vercel at https://echo-ai-deploy.vercel.app/ using `vercel.json` and
 | `audit/`, `tests/` | Audit checks and tests |
 | `DATA_DECISIONS.md`, `GLOSSARY.md`, `BUILD_SPEC.md`, `docs/adr/` | Decisions, terms, build specification, scoring rationale |
 | `docs/` | Course history: the Module 3 starter instructions and the Module 6 cleaning submission |
+
+---
+
+## 🗂️ Running on the full dataset (610k artists)
+
+The "sounds like" matching and the evidence checks are heavy, so they are computed once and saved as small files:
+
+```bash
+python -m backend.precompute   # about 15 seconds, writes data/cache/*.parquet (gitignored)
+python run.py                  # now starts in a couple of seconds
+```
+
+Without the cache the app still works on the small demo data, but the full dataset will be slow and can run out of memory.
+
+## 🧭 How the page works
+
+**Find → Verify → Shortlist.** Rank by growth, optionally rank by closeness to an artist you already playlist ("sounds like"), open any artist for four plain-language checks (sustained, not a one-song wonder, a meaningful gain, fans return), then copy or download your shortlist.
