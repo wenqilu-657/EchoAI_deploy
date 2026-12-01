@@ -4,7 +4,7 @@
 
 EchoAI helps an editorial playlist curator (at a streaming service or an independent playlist) find small artists whose audience is growing fast, before they reach the mainstream. It is built on MusicBrainz artist metadata and ListenBrainz listening data from March to August 2026.
 
-> **Read this first: the live demo runs on a 58-artist test fixture (56 KB), not the full data.** The full cleaned dataset covers 610,423 artists and yields 1,131 emerging artists at the default settings. The demo yields 6. The demo shows how the product works; its 6 artists are not research findings. See [Data scope](#data-scope) and [Limitations](#limitations).
+> **Read this first: the live link is an earlier, static version of the dashboard, not the current one.** It runs on a 58-artist test fixture (56 KB) and yields 6 emerging artists; those 6 are not research findings. The current dashboard (Find, Verify, Shortlist, on the full data) is in this repo: see "Run it locally" and "Running on the full dataset" below. On the full data it scores 94,368 artists and finds 1,111 emerging artists at the default settings. See [Data scope](#data-scope) and [Limitations](#limitations).
 
 ## User scenario
 
